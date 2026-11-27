@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<meta name="jsonroot" content="XXXX">
+    <title>WIFI Settings</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 900px;
+            margin: 20px auto;
+            padding: 0 15px;
+        }
+        h1 { font-size: 1.4em; }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 20px;
+        }
+        th, td {
+            border: 1px solid #ccc;
+            padding: 8px 12px;
+            text-align: left;
+        }
+        th { background: #f4f4f4; }
+        tr.selected {
+            background-color: #d0e8ff;
+            font-weight: bold;
+        }
+        tr:hover {
+            background-color: #f0f8ff;
+            cursor: pointer;
+        }
+		/* Define a custom hover style */
+		.special-row:hover {
+		  /*background-color: #ffeb3b; / * Yellow highlight */
+		  cursor: default
+		}   
+        .form-group {
+            margin-bottom: 12px;
+        }
+        .form-group label {
+            display: block;
+            margin-bottom: 4px;
+            font-weight: bold;
+        }
+        .form-group input {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            box-sizing: border-box;
+        }
+        button {
+            padding: 10px 24px;
+            background: #2a7ae2;
+            color: #fff;
+            border: none;
+            border-radius: 4px;
+            font-size: 1em;
+            cursor: pointer;
+        }
+        button:hover { background: #1a5cb8; }
+        #status {
+            margin-top: 10px;
+            color: green;
+        }
+        
+    </style>
+</head>
+<body>
+	<div id="status-div">
+		<h1>WIFI Status</h1>
+		<table id="sta-table">
+		    <thead>
+		        <tr class="special-row">
+		            <th>Interface</th>
+		            <th>SSID</th>
+		            <th>IP</th>
+		            <th>Status</th>
+		        </tr>
+		    </thead>
+		    <tbody id="sta-tbody"></tbody>
+		</table>
+
+	  	<button id="setting-btn">Settings</button>
+	  	<button id="close-ap-btn">close AP</button>
+	</div>
+
+	<div id="ap-div">
+	    <h1>Choose Access Point</h1>
+	    <table id="ap-table">
+	        <thead>
+	            <tr>
+	                <th>SSID</th>
+	                <th>RSSI</th>
+	                <th>Channel</th>
+	                <th>Authentification</th>
+	            </tr>
+	        </thead>
+	        <tbody id="ap-tbody"></tbody>
+	    </table>
+		<div class="form-group">
+		    <label for="ssid">SSID (leave it blank if AP only)</label>
+		    <input type="text" id="ssid" placeholder="Choose SSID from table or enter SSID">
+		</div>
+	
+		<div class="form-group">
+		    <label for="password">
+		    Password&nbsp;&nbsp;<span id="toggle-password" >&#x1F441;</span>
+		    </label>
+		  <input type="password" id="password" placeholder="Enter password">
+		</div>
+
+		<button id="save-btn">Save</button>
+	   	<button id="cancel-btn">Cancel</button>
+	</div>
+
+    <p id="status"></p>
+
+    <script>
+    	const passwordInput = document.getElementById('password');
+		const toggleIcon = document.getElementById('toggle-password');
+		const aplist = document.getElementById('ap-table');
+		const statusDiv=document.getElementById('status-div');
+		const apDiv=document.getElementById('ap-div');
+
+		const metaDesc = document.querySelector('meta[name="jsonroot"]');
+		
+		const jsonroot = metaDesc ? metaDesc.content :"";
+		const uri4ap = jsonroot +"ap.json"
+		const uri4status = jsonroot + "status.json"
+		const uri4store=jsonroot + "store_wifi.html"
+		
+		let modus=0; // 0 -status, 1 - ap
+		let uri4json="";
+		
+		const timer_interval = 2500;
+		let timerIsRunning=false;
+		let timerVar;
+		
+		const msg_timer_interval = 5000;
+		let msg_timerIsRunning=false;
+		let msg_timerVar;
+
+
+        let apData = [];
+        let apDataString = "";
+		
+		function set_mode(m) {
+			modus=m;
+			apDataString="xxxx";
+			if ( modus==1) {
+				uri4json = uri4ap;
+				statusDiv.style.display='none'
+				apDiv.style.display='block'
+			} else {
+				uri4json = uri4status;
+				statusDiv.style.display='block'
+				apDiv.style.display='none'
+			}
+		}
+
+		function start_refreshStatus() {
+			if ( !timerIsRunning) {
+				timerVar = setInterval(loadTable, timer_interval);
+				timerIsRunning=true;
+			}
+		}
+	
+		function stop_refreshStatus() {
+			if ( timerIsRunning) {
+				clearInterval(timerVar);
+				timerIsRunning=false;
+			}
+		}
+		
+		function showMessage(msg) {
+			clearTimeout(msg_timerVar);
+
+			document.getElementById('status').textContent = msg;
+
+			msg_timerVar = setTimeout(() => {
+				document.getElementById('status').textContent = '';
+			}, msg_timer_interval);
+		}
+
+		function loadTableExec() {
+			// Loading data and populating tables
+			fetch(uri4json)
+				.then(res => res.json())
+				.then(data => {
+					//console.log("fetched data from " + uri4json);
+					renderStatusTable(data);
+					
+					let newApString="";
+					
+					if (Object.hasOwn(data, "aplist")) {
+						data.aplist.forEach((ap, index) => {
+							newApString += "|"+ap.ssid;
+						});
+						const isChanged = newApString !== apDataString;   
+						if (isChanged) {
+							apDataString = newApString;
+							//console.log(`new=${newApString} old=${apDataString}`); 
+							console.log(JSON.stringify(data));
+							apData = data;
+							renderAplistTable(data.aplist);
+							showMessage('new data');
+						}
+					} else {
+				        const tbody = document.getElementById('ap-tbody');
+						tbody.innerHTML = '';
+					}
+				})
+				.catch(err => {
+					showMessage('Fehler: ' + err.message );
+				});
+		}
+		
+		function loadTable() {
+			(async () => { loadTableExec();})(); 
+		}
+
+        function renderAplistTable(data) {
+            const tbody = document.getElementById('ap-tbody');
+            tbody.innerHTML = '';
+            data.forEach((ap, index) => {
+                const tr = document.createElement('tr');
+                tr.dataset.index = index;
+                tr.innerHTML = `
+                    <td>${ap.ssid || ''}</td>
+                    <td>${ap.rssi ?? ''}</td>
+                    <td>${ap.chan ?? ''}</td>
+                    <td>${ap.auth || ''}</td>
+                `;
+                tr.addEventListener('click', () => selectRow(tr, index));
+                tbody.appendChild(tr);
+            });
+        }
+		
+		function renderStatusTable(data) {
+		    const tbody = document.getElementById('sta-tbody');
+		    tbody.innerHTML = '';
+			let tr = document.createElement('tr');
+			tr.className="special-row";
+			tr.dataset.index = 1;
+			tr.innerHTML = `
+				<td>${'AP'}</td>
+			    <td>${data.ap.ssid || ''}</td>
+			    <td>${data.ap.ip || ''}</td>
+			    <td>${data.ap.status || ''}</td>
+			`;
+			tbody.appendChild(tr);
+			
+			tr = document.createElement('tr');
+			tr.className="special-row";
+			tr.dataset.index = 2;
+			tr.innerHTML = `
+				<td>${'STA'}</td>
+			    <td>${data.sta.ssid || ''}</td>
+			    <td>${data.sta.ip || ''}</td>
+			`;
+			const txt= data.sta.conn_status === "CONNECTED" ? data.sta.conn_status : data.sta.if_status
+			tr.innerHTML += `<td>${txt || ''}</td>`;			
+			tbody.appendChild(tr);
+		}
+		
+        function selectRow(tr, index) {
+            // Vorherige Auswahl zurücksetzen
+            document.querySelectorAll('#ap-tbody tr').forEach(r => r.classList.remove('selected'));
+            tr.classList.add('selected');
+            // SSID in das Textfeld übernehmen
+            document.getElementById('ssid').value = apData.aplist[index].ssid || '';
+        }
+
+		// Toggle show/hide password
+ 		toggleIcon.addEventListener('click', function () {
+			// Toggle between 'password' and 'text' types
+			if (passwordInput.type === 'password') {
+			  passwordInput.type = 'text';
+			  toggleIcon.textContent = '\u{1F512}'; // Change icon to indicate hidden state
+			} else {
+			  passwordInput.type = 'password';
+			  toggleIcon.textContent = '\u{1F441}'; // Change icon to indicate visible state
+			}
+		  });
+		          
+       // Save-Button
+        document.getElementById('save-btn').addEventListener('click', () => {
+            const ssid = document.getElementById('ssid').value;
+            const password = document.getElementById('password').value;
+			
+			if ( password.length >0 && password.length <8) {
+				showMessage('The password must be empty or at least 8 characters long');
+				return;
+			}
+
+			const params={ssid:ssid, pw:password};
+			const queryString = new URLSearchParams(params).toString();
+			const url='store_wifi.html?'+  queryString;
+			console.log(url);
+			fetch(url)
+            .then(res => {
+                if (res.ok) {
+                    showMessage('stored.');
+                } else {
+                    showMessage('store failed.');
+                }
+            })
+            .catch(err => {
+                showMessage('Error: ' + err.message);
+            });
+			
+			set_mode(0);
+        });
+		// close AP button
+		document.getElementById('close-ap-btn').addEventListener('click', () => {
+			const params={mode:"sta"};
+			const queryString = new URLSearchParams(params).toString();
+			const url=uri4store+'?'+ queryString;
+			console.log(url);
+			fetch(url)
+		     .then(res => {
+		         if (res.ok) {
+		             showMessage('success.');
+		         } else {
+		             showMessage('failed.');
+		         }
+		     })
+		     .catch(err => {
+		         showMessage('Error: ' + err.message);
+		     });
+			
+			set_mode(0);
+		 });
+		// cancel-Button
+		document.getElementById('cancel-btn').addEventListener('click', () => {
+			set_mode(0);
+		});
+		// settings-Button
+		document.getElementById('setting-btn').addEventListener('click', () => {
+			set_mode(1);
+		});
+        
+		console.log("json names for ap/status/store:" + uri4ap + "/" + uri4status + "/" + uri4store);
+
+		// init
+		set_mode(0);
+        loadTable();
+        start_refreshStatus();
+    </script>
+</body>
+</html>   
+
