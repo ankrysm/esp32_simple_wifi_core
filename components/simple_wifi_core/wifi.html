@@ -131,7 +131,7 @@
 		const jsonroot = metaDesc ? metaDesc.content :"";
 		const uri4ap = jsonroot +"ap.json"
 		const uri4status = jsonroot + "status.json"
-		const uri4store=jsonroot + "store_wifi.html"
+		const uri4store = jsonroot + "store.html"
 		
 		let modus=0; // 0 -status, 1 - ap
 		let uri4json="";
@@ -287,7 +287,7 @@
 			}
 		  });
 		          
-       // Save-Button
+        // Save-Button
         document.getElementById('save-btn').addEventListener('click', () => {
             const ssid = document.getElementById('ssid').value;
             const password = document.getElementById('password').value;
@@ -299,7 +299,7 @@
 
 			const params={ssid:ssid, pw:password};
 			const queryString = new URLSearchParams(params).toString();
-			const url='store_wifi.html?'+  queryString;
+			const url=uri4store +'?'+  queryString;
 			console.log(url);
 			fetch(url)
             .then(res => {

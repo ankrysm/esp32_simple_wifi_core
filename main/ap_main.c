@@ -3,10 +3,39 @@
  *
  *  Created on: 06.11.2026
  *      Author: andreas
+ *
+ *  This is an example for using the simple wifi core
  */
 
 
-#include "ap_main.h"
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/event_groups.h"
+#include "esp_mac.h"
+#include "esp_wifi.h"
+#include "esp_event.h"
+#include "esp_log.h"
+#include "esp_netif_net_stack.h"
+#include "esp_netif.h"
+#include "nvs_flash.h"
+#include "lwip/inet.h"
+#include "lwip/netdb.h"
+#include "lwip/sockets.h"
+#if IP_NAPT
+#include "lwip/lwip_napt.h"
+#endif
+#include "lwip/err.h"
+#include "lwip/sys.h"
+
+#include "esp_mac.h"
+#include "esp_http_server.h"
+#include "protocol_utils.h"
+
+//#include "ap_http.h"
+#include "swc_net.h"
+#include "mdns.h"
+
 
 static const char *TAG = "MAIN";
 
@@ -86,6 +115,27 @@ httpd_handle_t start_webserver(void) {
     return NULL;
 }
 
+/**
+ * starts the mdns service with a host name from config or a generic host name from the MAC address
+ */
+esp_err_t mdns_start_service(const char *hostname) {
+    //initialize mDNS service
+
+    ESP_LOGI(TAG, "%s: initialise mDNS", __func__);
+    esp_err_t err = mdns_init();
+    if (err) {
+        ESP_LOGE(TAG, "%s: MDNS Init failed: %d", __func__, err);
+        return ESP_FAIL;
+    }
+
+    mdns_hostname_set(hostname);
+    mdns_instance_name_set(hostname);
+
+    ESP_LOGI(TAG, "%s: mDNS for '%s' started", __func__, hostname);
+
+    return ESP_OK;
+}
+
 
 void app_main(void)
 {
@@ -118,6 +168,8 @@ void app_main(void)
 
     start_webserver();
 
+    mdns_start_service(wm_config.hostname);
+
     ESP_LOGI("main", "%s: MAIN LOOP **********************", __func__);
 
     int delay = 10000; // 10 sec
@@ -134,7 +186,8 @@ void app_main(void)
 				, wm_data.sta_ssid
 				, wifi_status2text(wm_data.sta_if_status)
 				, wifi_status2text(wm_data.sta_connect_status)
-				, swc_mode2text(wm_data.wm_mode)
+//				, swc_mode2text(wm_data.wm_mode)
+				, wifi_mode2text(wm_data.wifi_mode)
 				, esp_get_free_heap_size()
 				, esp_get_minimum_free_heap_size()
     	);

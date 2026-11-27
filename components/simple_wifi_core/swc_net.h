@@ -109,36 +109,16 @@ void x_unlock_wifi_connection_data();
 #define QUEUE_TIMEOUT_MILLIES 500 // 500 ms
 #define QUEUE_SEND_TIMEOUT_MILLIES 500 // 500 ms
 #define EVTGRPWAIT_TIMEOUT_MILLIES 500 // 500 ms
-#define STOP_SCAN_TIME        20000000 // AP lifetime until stop scan in usec (20 sec)
+//#define STOP_SCAN_TIME        20000000 // AP lifetime until stop scan in usec (20 sec)
 
 #define DEFAULT_SCAN_LIST_SIZE 20
 
 #define DEFAULT_QUEUE_SIZE 5
 #define DEFAULT_QUEUE_CAP  (DEFAULT_QUEUE_SIZE-1)
 
+#define MAX_WIFI_SCAN_REPEATS 3
+
 #define MAX_TASK_EXEC_USECS 10000000 // maximum task execution time
-/*
-#define APEVT_STA_STARTED      0x0001 // (0) STA started, Init->STA, STA->APSTA, APSTA->STA
-#define APEVT_STA_STOPPED      0x0002 // (1) STA stopped, (AP)STA->AP
-#define APEVT_STA_CONNECTED    0x0004 // (2) Connected to the remote AP
-#define APEVT_STA_DISCONNECTED 0x0008 // (3) Connection to remote AP failed (wrong password, wrong ssid ...)
-
-#define APEVT_AP_STARTED       0x0010 // (4) local AP started
-#define APEVT_AP_STOPPED       0x0020 // (5) local AP stopped
-#define APEVT_AP_CONNECTED     0x0040 // (6) new client connected to the local AP
-#define APEVT_AP_DISCONNECTED  0x0080 // (7) client has disconnected from te local AP
-
-#define APEVT_SCAN_START       0x0100 // (8) WIFI scan start
-#define APEVT_SCAN_DONE        0x0200 // (9) WIFI scan done
-#define APEVT_SCAN_FAILED      0x0400 // (10) WIFI scan failed
-
-#define APEVT_TASKTIMER_TICK   0x0800 // (11) Task timer tick
-
-// external events
-#define APEVT_CMD_RECONFIGURE  0x1000 // (12) reconfigure connection with new SSID/Password
-#define APEVT_CMD_SCAN_START   0x2000 // (13) scan start triggered, disable reconnect
-#define APEVT_CMD_AP_STOP      0x4000 // (14) stop AP Mode
-*/
 
 typedef enum {
 	APEVT_NONE,
@@ -178,7 +158,7 @@ typedef enum {
 
 	// connect status
 	s_wifi_sta_connected, // Interface has got an IP address
-	s_wifi_sta_disconnected, // Interface has lost  the connection or connect failed
+	s_wifi_sta_disconnected, // Interface has lost the connection or connect failed
 
 	// AP: (accesspoint itself)
 	s_wifi_ap_starting, // starting
@@ -188,32 +168,31 @@ typedef enum {
 
 	// WIF Scan
 	s_wifi_scan_idle, // scan not started
-	//s_wifi_scan_starting, // scan is starting
 	s_wifi_scan_is_running, // scan is started
-	//s_wifi_scan_disabled, // too much scans
-	//s_wifi_scan_failed, // could not be started or error while scanning
 
 	s_wifi_error,
 } t_wifi_status;
 
 /////////////////////////////////////////////////////////////////////////////
 
+/*
 typedef enum {
 	wmm_init,
 	wmm_sta, // STA only
 	wmm_apsta, // AP+STA
-	wmm_ap, // AP only
+	wmm_ap, // AP only (STA stays up but unconfigured)
 } wm_mode_t;
+// */
 
 typedef enum {
 	wmt_none        = 0x0000, // no task
 	wmt_start_sta   = 0x0001, // activate STA mode
-	wmt_stop_sta    = 0x0002, // deactivate STA mode
+	//wmt_stop_sta    = 0x0002, // deactivate STA mode
 	wmt_start_ap    = 0x0004, // activate AP mode
 	wmt_stop_ap     = 0x0008, // deactivate AP mode
 	wmt_connect     = 0x0010, // connect to an accesspoint
 	wmt_disconnect  = 0x0020, // disconnect from an accesspoint (no longer configured)
-	wmt_reconfigure = 0x0040, // disconnect - set new SSID/PW - connect
+	//wmt_reconfigure = 0x0040, // disconnect - set new SSID/PW - connect
 	wmt_wifi_scan   = 0x0080, // start wifi scan
 } wm_task_t;
 
@@ -270,7 +249,7 @@ typedef struct wifi_connection_data {
 	int scan_repeats;
 
 	//t_wifi_manager_phase wm_phase;
-	wm_mode_t wm_mode; // processing mode
+	//wm_mode_t wm_mode; // processing mode
 	wifi_mode_t wifi_mode; // for check for change, STA or AP or APSTA
 	int retry_num; // connect retries
 
@@ -286,7 +265,7 @@ typedef struct wifi_connection_data {
 char* wifi_mode2text(wifi_mode_t mode);
 char* wifi_status2text(t_wifi_status sts);
 char* auth_mode2text(int authmode);
-char *swc_mode2text(wm_mode_t mode);
+//char *swc_mode2text(wm_mode_t mode);
 
 esp_err_t init_simple_wifi_core(wm_config_t *config);
 
