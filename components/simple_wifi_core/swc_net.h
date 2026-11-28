@@ -118,7 +118,7 @@ void x_unlock_wifi_connection_data();
 
 #define MAX_WIFI_SCAN_REPEATS 3
 
-#define MAX_TASK_EXEC_USECS 10000000 // maximum task execution time
+#define MAX_TASK_EXEC_USECS 60000000 // maximum task execution time (1 min)
 
 typedef enum {
 	APEVT_NONE,
@@ -200,7 +200,10 @@ typedef enum {
 
 typedef struct{
 	int code;
-	void *param;
+	union {
+		void *ptr;
+		int ival;
+	} param;
 } wm_queue_message_t;
 
 
@@ -250,7 +253,7 @@ typedef struct wifi_connection_data {
 
 	//t_wifi_manager_phase wm_phase;
 	//wm_mode_t wm_mode; // processing mode
-	wifi_mode_t wifi_mode; // for check for change, STA or AP or APSTA
+	//wifi_mode_t wifi_mode; // for check for change, STA or AP or APSTA
 	int retry_num; // connect retries
 
 	// tasks

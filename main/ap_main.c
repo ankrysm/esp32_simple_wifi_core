@@ -179,6 +179,10 @@ void app_main(void)
     	t_wifi_connection_data wm_data;
     	get_wifi_connection_data(&wm_data);
 
+    	wifi_mode_t wifi_mode=WIFI_MODE_NULL;
+    	esp_wifi_get_mode(&wifi_mode);
+
+
     	ESP_LOGI(TAG, "%s: status AP:'%s'/%s, STA:'%s'/%s/%s, MODE:%s, free_heap_size=%u, minimum_free_heap_size=%u"
     			, __func__
 				, wm_data.ap_ssid
@@ -187,7 +191,8 @@ void app_main(void)
 				, wifi_status2text(wm_data.sta_if_status)
 				, wifi_status2text(wm_data.sta_connect_status)
 //				, swc_mode2text(wm_data.wm_mode)
-				, wifi_mode2text(wm_data.wifi_mode)
+//				, wifi_mode2text(wm_data.wifi_mode)
+				, wifi_mode2text(wifi_mode)
 				, esp_get_free_heap_size()
 				, esp_get_minimum_free_heap_size()
     	);
