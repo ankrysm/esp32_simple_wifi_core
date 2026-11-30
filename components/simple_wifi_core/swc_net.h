@@ -176,28 +176,6 @@ typedef enum {
 
 /////////////////////////////////////////////////////////////////////////////
 
-/*
-typedef enum {
-	wmm_init,
-	wmm_sta, // STA only
-	wmm_apsta, // AP+STA
-	wmm_ap, // AP only (STA stays up but unconfigured)
-} wm_mode_t;
-// */
-
-typedef enum {
-	wmt_none        = 0x0000, // no task
-	wmt_start_sta   = 0x0001, // activate STA mode
-	//wmt_stop_sta    = 0x0002, // deactivate STA mode
-	wmt_start_ap    = 0x0004, // activate AP mode
-	wmt_stop_ap     = 0x0008, // deactivate AP mode
-	wmt_connect     = 0x0010, // connect to an accesspoint
-	wmt_disconnect  = 0x0020, // disconnect from an accesspoint (no longer configured)
-	//wmt_reconfigure = 0x0040, // disconnect - set new SSID/PW - connect
-	wmt_wifi_scan   = 0x0080, // start wifi scan
-} wm_task_t;
-
-
 
 typedef struct{
 	int code;
@@ -206,6 +184,53 @@ typedef struct{
 		int ival;
 	} param;
 } wm_queue_message_t;
+// */
+
+/*
+typedef enum {
+	wmt_none        = 0x0000, // no task
+	//wmt_start_sta   = 0x0001, // activate STA mode
+	wmt_start_ap    = 0x0002, // activate AP mode
+	wmt_stop_ap     = 0x0004, // deactivate AP mode
+	wmt_connect     = 0x0008, // connect to an accesspoint
+	wmt_disconnect  = 0x0010, // disconnect from an accesspoint (new credentials or no longer configured)
+	wmt_wifi_scan   = 0x0020, // start wifi scan
+} wm_task_t;
+// */
+
+typedef enum {
+	//wmt_none, // no task
+	//wmt_start_sta, // activate STA mode
+	wmt_start_ap   , // activate AP mode
+	wmt_stop_ap    , // deactivate AP mode
+	wmt_connect    , // connect to an accesspoint
+	wmt_disconnect , // disconnect from an accesspoint (new credentials or no longer configured)
+	wmt_wifi_scan  , // start wifi scan
+	wmt_max,
+} wm_task_idx_t;
+
+typedef enum {
+	swcts_idle, // can be triggered
+	swcts_triggered, // is triggered, wait for start condition
+	swcts_started, // has start condition, is started
+	swcts_waitfor_rearm, // task is finished, wait for rearm cycle
+
+} swc_task_status_t;
+
+typedef struct {
+	// cycle will be decremented by a timer clock
+	// <0 - running, 0 - start it, >0 - wait for start
+	int cycle;
+
+	bool is_triggered;
+	swc_task_status_t status;
+
+	union {
+		void *ptr;
+		int ival;
+	} content;
+} wm_task_data_t;
+
 
 
 
@@ -259,9 +284,11 @@ typedef struct wifi_connection_data {
 	int retry_num; // connect retries
 
 	// tasks
-	wm_task_t active_tasks;
-	wm_task_t last_task; // last queued task
-	int64_t task_creation_usecs;
+	//wm_task_t active_tasks;
+	wm_task_data_t tasks[wmt_max];
+
+	//wm_task_t last_task; // last queued task
+	//int64_t task_creation_usecs;
 } t_wifi_connection_data;
 
 
@@ -270,17 +297,11 @@ typedef struct wifi_connection_data {
 char* wifi_mode2text(wifi_mode_t mode);
 char* wifi_status2text(t_wifi_status sts);
 char* auth_mode2text(int authmode);
-//char *swc_mode2text(wm_mode_t mode);
 
 esp_err_t init_simple_wifi_core(wm_config_t *config);
 
 void get_wifi_connection_data(t_wifi_connection_data *data);
-//esp_err_t reconfigure_wifi_sta(char *ssid, char *password);
-//t_wifi_status wait_for_connect(int waitmillies);
 cJSON* swc_get_ap_list_json();
-//void trigger_start_wifi_scan();
-//void trigger_stop_wifi_scan();
-//void trigger_new_mode(char *mode);
 
 bool swc_get_handler(httpd_req_t *req);
 
