@@ -193,6 +193,7 @@
 				.then(data => {
 					//console.log("fetched data from " + uri4json);
 					renderStatusTable(data);
+					showMessage(data.result);
 					
 					let newApString="";
 					
@@ -207,7 +208,6 @@
 							console.log(JSON.stringify(data));
 							apData = data;
 							renderAplistTable(data.aplist);
-							showMessage('new data');
 						}
 					} else {
 				        const tbody = document.getElementById('ap-tbody');

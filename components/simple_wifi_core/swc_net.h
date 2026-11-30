@@ -110,14 +110,12 @@ void x_unlock_wifi_connection_data();
 #define QUEUE_TIMEOUT_MILLIES 500 // 500 ms
 #define QUEUE_SEND_TIMEOUT_MILLIES 500 // 500 ms
 #define EVTGRPWAIT_TIMEOUT_MILLIES 500 // 500 ms
-//#define STOP_SCAN_TIME        20000000 // AP lifetime until stop scan in usec (20 sec)
 
 #define DEFAULT_SCAN_LIST_SIZE 20
 
 #define DEFAULT_QUEUE_SIZE 5
 #define DEFAULT_QUEUE_CAP  (DEFAULT_QUEUE_SIZE-1)
 
-#define MAX_WIFI_SCAN_REPEATS 3
 
 #define MAX_TASK_EXEC_USECS 60000000 // maximum task execution time (1 min)
 
@@ -133,7 +131,6 @@ typedef enum {
 	APEVT_AP_CONNECTED,       // new client connected to the local AP
 	APEVT_AP_DISCONNECTED,    // client has disconnected from te local AP
 
-	APEVT_SCAN_START,         // WIFI scan start
 	APEVT_SCAN_DONE,          // WIFI scan done
 	APEVT_SCAN_FAILED,        // WIFI scan failed
 
@@ -174,9 +171,6 @@ typedef enum {
 	s_wifi_error,
 } t_wifi_status;
 
-/////////////////////////////////////////////////////////////////////////////
-
-
 typedef struct{
 	int code;
 	union {
@@ -184,19 +178,7 @@ typedef struct{
 		int ival;
 	} param;
 } wm_queue_message_t;
-// */
 
-/*
-typedef enum {
-	wmt_none        = 0x0000, // no task
-	//wmt_start_sta   = 0x0001, // activate STA mode
-	wmt_start_ap    = 0x0002, // activate AP mode
-	wmt_stop_ap     = 0x0004, // deactivate AP mode
-	wmt_connect     = 0x0008, // connect to an accesspoint
-	wmt_disconnect  = 0x0010, // disconnect from an accesspoint (new credentials or no longer configured)
-	wmt_wifi_scan   = 0x0020, // start wifi scan
-} wm_task_t;
-// */
 
 typedef enum {
 	//wmt_none, // no task
@@ -206,7 +188,8 @@ typedef enum {
 	wmt_connect    , // connect to an accesspoint
 	wmt_disconnect , // disconnect from an accesspoint (new credentials or no longer configured)
 	wmt_wifi_scan  , // start wifi scan
-	wmt_max,
+	wmt_max        , // for array size
+	wmt_none       , // no task
 } wm_task_idx_t;
 
 typedef enum {
@@ -219,7 +202,7 @@ typedef enum {
 
 typedef struct {
 	// cycle will be decremented by a timer clock
-	// <0 - running, 0 - start it, >0 - wait for start
+	// 0 - start it, >0 - wait for start
 	int cycle;
 
 	bool is_triggered;
@@ -231,10 +214,6 @@ typedef struct {
 	} content;
 } wm_task_data_t;
 
-
-
-
-/////////////////////////////////////////////////////////////////////////////
 typedef struct wm_config {
 	char *hostname;
 	char *ap_ssid;
@@ -261,6 +240,8 @@ typedef struct wifi_connection_data {
 
 	char hostname[LEN_STA_HOSTNAME];
 
+	char response_msg[64]; // for web interface
+
 	// working data
 	// interface config
 	wifi_config_t wifi_ap_config;
@@ -276,19 +257,13 @@ typedef struct wifi_connection_data {
 	esp_netif_ip_info_t sta_ip_info;
 
 	int scan_number; // number of detected networks if wifi scan is done
-	int scan_repeats;
 
-	//t_wifi_manager_phase wm_phase;
-	//wm_mode_t wm_mode; // processing mode
-	//wifi_mode_t wifi_mode; // for check for change, STA or AP or APSTA
 	int retry_num; // connect retries
 
 	// tasks
-	//wm_task_t active_tasks;
 	wm_task_data_t tasks[wmt_max];
+	wm_task_idx_t active_task;
 
-	//wm_task_t last_task; // last queued task
-	//int64_t task_creation_usecs;
 } t_wifi_connection_data;
 
 
