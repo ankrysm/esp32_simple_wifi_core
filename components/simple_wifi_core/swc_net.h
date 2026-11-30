@@ -23,6 +23,7 @@
 #include "esp_netif_ip_addr.h"
 #include "esp_http_server.h"
 #include "esp_timer.h"
+#include "esp_app_desc.h"
 #include "nvs_flash.h"
 #include "lwip/inet.h"
 #include "lwip/netdb.h"
@@ -231,6 +232,7 @@ typedef struct wifi_connection_data {
 
 	char sta_ssid[MAX_SSID_LEN+1];
 	char sta_passwd[MAX_PASSPHRASE_LEN+1];
+	int sta_disconnect_reason;
 
 	char hostname[LEN_STA_HOSTNAME];
 

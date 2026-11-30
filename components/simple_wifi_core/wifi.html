@@ -262,8 +262,17 @@
 			    <td>${data.sta.ssid || ''}</td>
 			    <td>${data.sta.ip || ''}</td>
 			`;
-			const txt= data.sta.conn_status === "CONNECTED" ? data.sta.conn_status : data.sta.if_status
-			tr.innerHTML += `<td>${txt || ''}</td>`;			
+			
+			let txt = `${data.sta.if_status || ''}` 
+			if ( data.sta.conn_status === "CONNECTED") {
+				txt += "/CONNECTED";
+			} else if (!data.sta.ssid){
+				txt+= "/NOT CONFIGURED";
+			} else { 
+				txt+= `/DISCONNECTED(${data.sta.disconnect_reason || '-'})`
+			}
+			tr.innerHTML += `<td>${txt}</td>`;			
+			
 			tbody.appendChild(tr);
 		}
 		

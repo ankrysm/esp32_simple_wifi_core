@@ -172,25 +172,14 @@ char *swc_event2text(wm_event_t event) {
 /**
  * set a new wifi mode
  */
-static void swc_set_new_wifi_mode(wifi_mode_t new_wifi_mode) {
+static wifi_mode_t swc_set_new_wifi_mode(wifi_mode_t new_wifi_mode) {
 
 	bool doit = true;
 
 	wifi_mode_t old_wifi_mode=WIFI_MODE_NULL;
+	wifi_mode_t ret = WIFI_MODE_NULL;
 
-	//if ( lock_wifi_connection_data(500)) {
 	esp_wifi_get_mode(&old_wifi_mode);
-
-	// little check
-	//		if ( wm_data.wifi_mode != old_wifi_mode ) {
-	//			// some one else has set the wifi mode
-	//			ESP_LOGE(TAG, "%s: stored wifi mode isn't this from system %d - %d"
-	//					,__func__
-	//					, wm_data.wifi_mode
-	//					,old_wifi_mode
-	//			);
-	//			wm_data.wifi_mode = old_wifi_mode;
-	//		}
 
 	if ( old_wifi_mode == new_wifi_mode) {
 		ESP_LOGI(TAG, "%s: nothing to do, old == new %d(%s)", __func__
@@ -198,14 +187,8 @@ static void swc_set_new_wifi_mode(wifi_mode_t new_wifi_mode) {
 		doit = false;
 	}
 
-	//		unlock_wifi_connection_data();
-	//	} else {
-	//		ESP_LOGE(TAG,"%s: lock_wifi_connection_data failed, abort function", __func__);
-	//		return;
-	//	}
-
 	if ( !doit)
-		return;
+		return WIFI_MODE_NULL;
 
 	ESP_LOGI(TAG,"%s: set wifi mode from %d(%s) to %d(%s)"
 			, __func__
@@ -213,58 +196,39 @@ static void swc_set_new_wifi_mode(wifi_mode_t new_wifi_mode) {
 			, new_wifi_mode, wifi_mode2text(new_wifi_mode)
 	);
 
-	//	if ( old_wifi_mode == new_wifi_mode) {
-	//		ESP_LOGI(TAG, "%s: nothing to do, old == new", __func__);
-	//		return;
-	//	}
-
 	esp_err_t rc;
 
-	// 1. Disconnect existing station connection
-	//	ESP_LOGI(TAG, "%s: esp_wifi_disconnect....", __func__);
-	//	rc = esp_wifi_disconnect();
-	//	if ( rc != ESP_OK) {
-	//		ESP_LOGW(TAG, "%s: esp_wifi_disconnect failed rc=%d(%s)", __func__, rc, esp_err_to_name(rc));
-	//	}
-
-	// 2. Stop the Wi-Fi driver
-	//	ESP_LOGI(TAG, "%s: esp_wifi_stop....", __func__);
-	//	rc = esp_wifi_stop();
-	//	if ( rc != ESP_OK) {
-	//		ESP_LOGW(TAG, "%s: esp_wifi_stop failed rc=%d(%s)", __func__, rc, esp_err_to_name(rc));
-	//	}
-
-	// 3. Set new mode ( wtih lock)
-
-	ESP_LOGI(TAG, "%s: esp_wifi_set_mode....", __func__);
-	rc = esp_wifi_set_mode(new_wifi_mode);
-	if ( rc == ESP_OK) {
-		//		if ( lock_wifi_connection_data(500)) {
-		//			wm_data.wifi_mode = new_wifi_mode;
-		//			unlock_wifi_connection_data();
-		//		} else {
-		//			ESP_LOGE(TAG,"%s: lock_wifi_connection_data failed, couldn't set wifi mode", __func__);
-		//		}
-	} else {
-		ESP_LOGW(TAG, "%s: esp_wifi_set_mode failed rc=%d(%s)", __func__, rc, esp_err_to_name(rc));
-	}
-
-
-	// 4. Restart the Wi-Fi driver
-	ESP_LOGI(TAG, "%s: esp_wifi_start....", __func__);
-	rc = esp_wifi_start();
-	if ( rc != ESP_OK) {
-		ESP_LOGW(TAG, "%s: esp_wifi_start failed rc=%d(%s)", __func__, rc, esp_err_to_name(rc));
-	}
-
-	// 5. Connect to the configured AP if STA mode
-	if (new_wifi_mode == WIFI_MODE_STA) {
-		ESP_LOGI(TAG, "%s: esp_wifi_connect....", __func__);
-		rc = esp_wifi_connect();
+	do{
+		// Set new mode
+		ESP_LOGI(TAG, "%s: esp_wifi_set_mode....", __func__);
+		rc = esp_wifi_set_mode(new_wifi_mode);
 		if ( rc != ESP_OK) {
-			ESP_LOGW(TAG, "%s: esp_wifi_connect failed rc=%d(%s)", __func__, rc, esp_err_to_name(rc));
+			ESP_LOGW(TAG, "%s: esp_wifi_set_mode failed rc=%d(%s)", __func__, rc, esp_err_to_name(rc));
+			break;
 		}
-	}
+
+		// 4. Restart the Wi-Fi driver
+		ESP_LOGI(TAG, "%s: esp_wifi_start....", __func__);
+		rc = esp_wifi_start();
+		if ( rc != ESP_OK) {
+			ESP_LOGW(TAG, "%s: esp_wifi_start failed rc=%d(%s)", __func__, rc, esp_err_to_name(rc));
+			break;
+		}
+
+		// 5. Connect to the configured AP if STA mode
+		if (new_wifi_mode == WIFI_MODE_STA) {
+			ESP_LOGI(TAG, "%s: esp_wifi_connect....", __func__);
+			rc = esp_wifi_connect();
+			if ( rc != ESP_OK) {
+				ESP_LOGW(TAG, "%s: esp_wifi_connect failed rc=%d(%s)", __func__, rc, esp_err_to_name(rc));
+				break;
+			}
+		}
+		ret = new_wifi_mode;
+	} while(0);
+
+	return ret;
+
 }
 
 /**
@@ -682,35 +646,18 @@ static void swc_process_event(wm_queue_message_t *msg) {
 		wm_data.active_tasks &= ~task;
 
 		wm_data.sta_connect_status = s_wifi_sta_disconnected;
+		memset(&wm_data.sta_ip_info, 0, sizeof(wm_data.sta_ip_info));
 
 		// check credentials
 		swc_check_sta_credentials();
 
-//		if ( memcmp(wm_data.wifi_sta_config.sta.ssid, wm_data.sta_ssid, MAX_SSID_LEN) ||
-//				memcmp(wm_data.wifi_sta_config.sta.password, wm_data.sta_passwd, MAX_PASSPHRASE_LEN)
-//		) {
-//			memcpy(wm_data.wifi_sta_config.sta.ssid, wm_data.sta_ssid, sizeof(wm_data.wifi_sta_config.sta.ssid));
-//
-//			if ( strlen(wm_data.sta_passwd) > 0) {
-//				wm_data.wifi_sta_config.sta.threshold.authmode = ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD;
-//				memcpy(wm_data.wifi_sta_config.sta.password, wm_data.sta_passwd, sizeof(wm_data.wifi_sta_config.sta.password));
-//			} else {
-//				wm_data.wifi_sta_config.sta.threshold.authmode = WIFI_AUTH_OPEN;
-//				memset(wm_data.wifi_sta_config.sta.password, 0, sizeof(wm_data.wifi_sta_config.sta.password));
-//			}
-//			ESP_LOGI(TAG, "%s: %s, new credentials copied", __func__, evtname);
-//
-//			ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wm_data.wifi_sta_config) );
-//
-//			ESP_LOGI(TAG, "%s: %s, new credentials activated", __func__, evtname);
-//
-//			wm_data.retry_num= 0;
-//		}
-
 		int reason = msg->param.ival;
+		wm_data.sta_disconnect_reason = reason;
 
 		bool tryit_again = true;
 		switch (reason) {
+		case 0:
+		case WIFI_REASON_UNSPECIFIED: // from CMD
 		case WIFI_REASON_NO_AP_FOUND:
 		case WIFI_REASON_ASSOC_TOOMANY:
 			// try it again
@@ -725,37 +672,35 @@ static void swc_process_event(wm_queue_message_t *msg) {
 				, __func__
 				, evtname
 				, reason
-				, (tryit_again?"try it again":"no further attempts")
+				, (tryit_again?"try it again":"no further attempts, start AP")
 		);
-		//if ( wm_data.wm_mode == wmm_sta) {
-		// after max retries start AP if not up
-		if ( !tryit_again ||
-				(wm_data.retry_num >= MAX_WIFI_CONNECT_RETRY && wm_data.ap_if_status == s_wifi_ap_stopped)
+
+		// after max retries or not to try it again start AP if not up
+		if (
+				(!tryit_again || wm_data.retry_num >= MAX_WIFI_CONNECT_RETRY) &&
+				wm_data.ap_if_status == s_wifi_ap_stopped
 		) {
 
 			wm_data.ap_if_status = s_wifi_ap_starting;
 
 			// new task: start AP
-			//wm_data.wm_mode = wmm_apsta;
 			newmsg.code= wmt_start_ap;
 			wm_add_task(&newmsg);
 
-//			ESP_LOGI(TAG, "%s: %s, after %d retries, new wm_mode:%s *******"
-//					, __func__, evtname, wm_data.retry_num,  swc_mode2text(wm_data.wm_mode));
 			ESP_LOGI(TAG, "%s: %s, after %d retries, activate AP mode *******"
 					, __func__, evtname, wm_data.retry_num);
 		}
-		//}
 
-		//if ( wm_data.wm_mode == wmm_sta || wm_data.wm_mode == wmm_apsta) {
 		if (strlen(wm_data.sta_ssid)) {
-			// if there's an STA ssid (always) try reconnect
-			wm_data.retry_num++;
-			// new task: (re)connect
-			newmsg.code= wmt_connect;
-			wm_add_task(&newmsg);
+			if ( tryit_again) {
+				// if there's an STA ssid (always) try reconnect
+				wm_data.retry_num++;
+				// new task: (re)connect
+				newmsg.code= wmt_connect;
+				wm_add_task(&newmsg);
 
-			ESP_LOGI(TAG, "%s: %s retries:%d, try reconnect", __func__, evtname, wm_data.retry_num);
+				ESP_LOGI(TAG, "%s: %s retries:%d, try reconnect", __func__, evtname, wm_data.retry_num);
+			}
 		} else {
 			// no credentials, start AP mode
 			newmsg.code = wmt_start_ap;
@@ -779,21 +724,6 @@ static void swc_process_event(wm_queue_message_t *msg) {
 		wm_data.ap_connection_count = 0;
 		wm_data.retry_num = 0;
 
-//		if ( strlen(wm_data.sta_ssid)) {
-//			ESP_LOGI(TAG, "%s: access point configured, try connect and start WiFi scan", __func__);
-//			// if an accesspoint is configured, start wifi scan and connection try
-//
-//			// new task start wifi scan
-//			wm_data.scan_repeats = 10;
-//			wm_add_task_cap(wmt_wifi_scan, NULL, DEFAULT_QUEUE_CAP);
-//
-//			// new task connect
-//			if ( wm_data.sta_connect_status != s_wifi_sta_connected) {
-//				wm_add_task(wmt_connect, NULL);
-//			}
-//		} else {
-//			ESP_LOGI(TAG, "%s: no access point configured, no connection attempt", __func__);
-//		}
 		break;
 
 	case APEVT_AP_STOPPED:
@@ -972,6 +902,7 @@ static void swc_process_event(wm_queue_message_t *msg) {
 		esp_wifi_scan_stop();
 
 		newmsg.code = wmt_disconnect;
+		newmsg.param.ival = WIFI_REASON_UNSPECIFIED;
 		wm_add_task(&newmsg);
 
 		ESP_LOGI(TAG, "%s: CMD_RECONFIGURE, reconfigure STA to ap SSID:%s, password:%s, status STA:%s, AP:%s"
@@ -1108,10 +1039,16 @@ static void swc_process_tasks() {
 //				swc_set_new_wifi_mode(WIFI_MODE_AP);
 //				break;
 			case wmt_start_ap:
-				swc_set_new_wifi_mode(WIFI_MODE_APSTA);
+				if ( swc_set_new_wifi_mode(WIFI_MODE_APSTA) == WIFI_MODE_NULL) {
+					// no change, no active task
+					active_task = wmt_none;
+				};
 				break;
 			case wmt_stop_ap:
-				swc_set_new_wifi_mode(WIFI_MODE_STA);
+				if ( swc_set_new_wifi_mode(WIFI_MODE_STA) == WIFI_MODE_NULL){
+					// no change, no active task
+					active_task = wmt_none;
+				}
 				break;
 
 			case wmt_connect:
@@ -1185,17 +1122,17 @@ static void swc_process_tasks() {
 
 			if ( active_task) {
 				if ( rc  == ESP_OK) {
-					ESP_LOGI(TAG, "%s: NEW TASK, %s, executed%s"
+					ESP_LOGI(TAG, "%s: NEW TASK, executed%s, %s"
 							, __func__
-							, msginfo
 							, info
+							, msginfo
 					);
 				} else {
-					ESP_LOGW(TAG, "%s: NEW TASK, %s, execution failed, rc=%d(%s)%s"
+					ESP_LOGW(TAG, "%s: NEW TASK, execution failed, rc=%d(%s)%s, %s"
 							, __func__
-							, msginfo
 							, rc, esp_err_to_name(rc)
 							, info
+							, msginfo
 					);
 				}
 
@@ -1209,10 +1146,10 @@ static void swc_process_tasks() {
 
 			} else {
 				// ignored
-				ESP_LOGI(TAG, "%s: NEW TASK, %s, ignored%s"
+				ESP_LOGI(TAG, "%s: NEW TASK, ignored%s, %s"
 						, __func__
-						, msginfo
 						, info
+						, msginfo
 				);
 			}
 		} else {
@@ -1557,8 +1494,10 @@ static esp_err_t swc_get_handler_ap_status_json(httpd_req_t *req, bool include_a
 	// STA
 	cJSON_AddStringToObject(jsta, "ssid", (const char*)wifi_connection_data.sta_ssid);
 	//cJSON_AddStringToObject(jsta, "pw", (const char*)wifi_connection_data.sta_passwd);
+
 	cJSON_AddStringToObject(jsta, "if_status", (const char*)wifi_status2text(wifi_connection_data.sta_if_status));
 	cJSON_AddStringToObject(jsta, "conn_status", (const char*)wifi_status2text(wifi_connection_data.sta_connect_status));
+	cJSON_AddNumberToObject(jsta, "disconnect_reason", wifi_connection_data.sta_disconnect_reason);
 
 	char txt[32];
 	snprintf(txt, sizeof(txt),IPSTR, IP2STR(&wifi_connection_data.sta_ip_info.ip));
@@ -1582,6 +1521,12 @@ static esp_err_t swc_get_handler_ap_status_json(httpd_req_t *req, bool include_a
 	// System
 	cJSON_AddNumberToObject(jsystem, "free_heap_size",esp_get_free_heap_size());
 	cJSON_AddNumberToObject(jsystem, "minimum_free_heap_size",esp_get_minimum_free_heap_size());
+
+    const esp_app_desc_t *app_desc = esp_app_get_description();
+	cJSON_AddStringToObject(jsystem, "version", (const char*)app_desc->version);
+    cJSON_AddStringToObject(jsystem, "compile_date", app_desc->date);
+    cJSON_AddStringToObject(jsystem, "compile_time", app_desc->time);
+
 
 	strlcpy(txt, "OK", sizeof(txt));
 
