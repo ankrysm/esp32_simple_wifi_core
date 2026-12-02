@@ -41,21 +41,23 @@
 #define NVL(a,b) ((a)?(a):(b))
 #endif
 
-#define MAX_WIFI_CONNECT_RETRY 10
-#define MAX_STA_CONN      5
-#define ESP_AP_WIFI_CHANNEL 11
+//#define MAX_STA_CONN      5
+//#define ESP_AP_WIFI_CHANNEL 11
 
 #define ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD WIFI_AUTH_WPA_PSK
 
-#define LEN_STA_HOSTNAME 64
+#define LEN_HOSTNAME 64
+
+// don't change, see wifi_config_t
+#define LEN_WIFI_SSID 32
+#define LEN_WIFI_PASSWORD 64
+
 #define WPA2_MINIMUM_PASSWORD_LENGTH 8
 
-#define LEN_WIFI_MANAGER_URL 64
-#define LEN_WIFI_MANAGER_JSON_ROOT 64
+#define LEN_SWC_URL 64
+#define LEN_SWC_JSON_ROOT 64
 
-
-#define HTTP_URL_WIFI_MANAGER_ROOT "/"
-#define HTTP_URL_WIFI_MANAGER_MAIN   "wifi.html" // main page
+#define HTTP_URL_SWC_ROOT "/"
 
 // supplemented with json_root
 #define HTTP_URL_WIFI_MANAGER_AP     "ap.json" // json data with a list of accesspoints
@@ -63,6 +65,40 @@
 #define HTTP_URL_WIFI_MANAGER_STORE  "store.html" // store WIFI data
 
 
+#define SWC_STORAGE_NAME_SPACE   "SimpleWifiCore"
+#define SWC_STORAGE_NAME_CFG_AP  "CFG-AP"
+#define SWC_STORAGE_NAME_CFG_STA "CFG-STA"
+#define SWC_STORAGE_NAME_CFG_SYS "CFG-SYS"
+
+
+#define DEFAULT_AP_IP						"10.10.10.1"
+#define DEFAULT_AP_GATEWAY					DEFAULT_AP_IP
+#define DEFAULT_AP_NETMASK					"255.255.255.0"
+#define DEFAULT_AP_MAX_CONNECTIONS		 	5
+#define DEFAULT_AP_BEACON_INTERVAL 			100
+#define DEFAULT_AP_CHANNEL 					7
+#define DEFAULT_AP_SSID                     "donkey"
+#define DEFAULT_AP_PASSWORD                 "donkeypw"
+#define DEFAULT_AP_BANDWIDTH                WIFI_BW20
+
+#define DEFAULT_STA_MAX_CONNECT_RETRIES     10 // max number of connect attempts
+#define DEFAULT_STA_MAX_FAILURE_RETRY_CNT   3  // max failures per connect attempt
+
+#define DEFAULT_HOSTNAME                    DEFAULT_AP_SSID
+#define DEFAULT_SWC_URL                     HTTP_URL_SWC_ROOT"swc.html"
+#define DEFAULT_JSON_ROOT                   HTTP_URL_SWC_ROOT"swc_"
+
+// DHCP server option
+#define DHCPS_OFFER_DNS             0x02
+
+#define TIMER4TASKTIMER_TICK_TIME 1000 // 1 sec
+#define QUEUE_TIMEOUT_MILLIES 500 // 500 ms
+#define EVTGRPWAIT_TIMEOUT_MILLIES 500 // 500 ms
+#define SEM_TAKE_WAIT_MILLIES 500
+
+#define DEFAULT_SCAN_LIST_SIZE 20
+
+#define DEFAULT_QUEUE_SIZE 5
 
 //#define LOCK_WIFI_EXTENDED
 
@@ -96,27 +132,6 @@ void x_unlock_wifi_connection_data();
 #endif
 
 
-#define DEFAULT_AP_IP						"10.10.10.1"
-#define DEFAULT_AP_GATEWAY					DEFAULT_AP_IP
-#define DEFAULT_AP_NETMASK					"255.255.255.0"
-#define DEFAULT_AP_MAX_CONNECTIONS		 	4
-#define DEFAULT_AP_BEACON_INTERVAL 			100
-#define DEFAULT_AP_CHANNEL 					7
-
-/*DHCP server option*/
-#define DHCPS_OFFER_DNS             0x02
-
-#define TIMER4TASKTIMER_TICK_TIME 1000 // 1 sec
-#define QUEUE_TIMEOUT_MILLIES 500 // 500 ms
-#define QUEUE_SEND_TIMEOUT_MILLIES 500 // 500 ms
-#define EVTGRPWAIT_TIMEOUT_MILLIES 500 // 500 ms
-
-#define DEFAULT_SCAN_LIST_SIZE 20
-
-#define DEFAULT_QUEUE_SIZE 5
-#define DEFAULT_QUEUE_CAP  (DEFAULT_QUEUE_SIZE-1)
-
-
 #define MAX_TASK_EXEC_USECS 60000000 // maximum task execution time (1 min)
 
 typedef enum {
@@ -140,7 +155,7 @@ typedef enum {
 	APEVT_CMD_RECONFIGURE,    // reconfigure connection with new SSID/Password
 	APEVT_CMD_SCAN_START,     // scan start triggered, disable reconnect
 	APEVT_CMD_AP_STOP,        // stop AP Mode
-} wm_event_t;
+} swc_event_t;
 
 
 typedef enum {
@@ -169,7 +184,7 @@ typedef enum {
 	s_wifi_scan_is_running, // scan is started
 
 	s_wifi_error,
-} t_wifi_status;
+} swc_wifi_status_t;
 
 typedef struct{
 	int code;
@@ -177,12 +192,10 @@ typedef struct{
 		void *ptr;
 		int ival;
 	} param;
-} wm_queue_message_t;
+} swc_queue_message_t;
 
 
 typedef enum {
-	//wmt_none, // no task
-	//wmt_start_sta, // activate STA mode
 	wmt_start_ap   , // activate AP mode
 	wmt_stop_ap    , // deactivate AP mode
 	wmt_connect    , // connect to an accesspoint
@@ -190,7 +203,7 @@ typedef enum {
 	wmt_wifi_scan  , // start wifi scan
 	wmt_max        , // for array size
 	wmt_none       , // no task
-} wm_task_idx_t;
+} swc_task_idx_t;
 
 typedef enum {
 	swcts_idle, // can be triggered
@@ -212,73 +225,82 @@ typedef struct {
 		void *ptr;
 		int ival;
 	} content;
-} wm_task_data_t;
+} swc_task_data_t;
 
-typedef struct wm_config {
-	char *hostname;
-	char *ap_ssid;
-	char *ap_password;
-	int ap_channel;
-	char *url;
-	char *jsonroot;
+typedef struct swc_config_ap {
+	// SoftAP
+	char ap_ssid[LEN_WIFI_SSID];
+	char ap_password[LEN_WIFI_PASSWORD];
+	uint8_t ap_channel;
+	uint8_t ap_ssid_hidden;
+	wifi_bandwidth_t ap_bandwidth;
+	uint16_t max_connection;
+} swc_config_ap_t;
 
-} wm_config_t;
+typedef struct swc_config_sta {
+	// STA
+	char sta_ssid[MAX_SSID_LEN+1];
+	char sta_password[MAX_PASSPHRASE_LEN+1];
+	bool sta_has_static_ip;
+	esp_netif_ip_info_t sta_static_ip_config;
+	uint16_t max_connect_retries;
+	uint16_t max_failure_retry_cnt;
+} swc_config_sta_t;
 
+typedef struct swc_config_sys {
+	// system and web interface
+	char hostname[LEN_HOSTNAME];
+	char url[LEN_SWC_URL];
+	char jsonroot[LEN_SWC_JSON_ROOT];
+} swc_config_sys_t;
 
 typedef struct wifi_connection_data {
 	// config data
-	char ap_ssid[MAX_SSID_LEN+1];
-	char ap_passwd[MAX_PASSPHRASE_LEN+1];
-	int ap_channel;
-
-	char url[LEN_WIFI_MANAGER_URL];
-	char jsonroot[LEN_WIFI_MANAGER_JSON_ROOT];
-
-	char sta_ssid[MAX_SSID_LEN+1];
-	char sta_passwd[MAX_PASSPHRASE_LEN+1];
-	int sta_disconnect_reason;
-
-	char hostname[LEN_STA_HOSTNAME];
-
-	char response_msg[64]; // for web interface
+	swc_config_ap_t cfg_ap;
+	swc_config_sta_t cfg_sta;
+	swc_config_sys_t cfg_sys;
 
 	// working data
+	int sta_disconnect_reason;
+	char response_msg[64]; // for web interface
+
 	// interface config
+	// SoftAP
 	wifi_config_t wifi_ap_config;
 	esp_netif_t *esp_netif_ap;
+	int ap_connection_count;
+	swc_wifi_status_t ap_if_status;
+
+	// STA
 	wifi_config_t wifi_sta_config;
 	esp_netif_t *esp_netif_sta;
-
-	int ap_connection_count;
-	t_wifi_status ap_if_status;
-
-	t_wifi_status sta_if_status;
-	t_wifi_status sta_connect_status;
+	swc_wifi_status_t sta_if_status;
+	swc_wifi_status_t sta_connect_status;
 	esp_netif_ip_info_t sta_ip_info;
-
-	int scan_number; // number of detected networks if wifi scan is done
-
 	int retry_num; // connect retries
 
-	// tasks
-	wm_task_data_t tasks[wmt_max];
-	wm_task_idx_t active_task;
+	// WiFi scan
+	int scan_number; // number of detected networks if wifi scan is done
 
-} t_wifi_connection_data;
+	// Tasks
+	swc_task_data_t tasks[wmt_max];
+	swc_task_idx_t active_task;
 
-
+} swc_connection_data_t;
 
 
 char* wifi_mode2text(wifi_mode_t mode);
-char* wifi_status2text(t_wifi_status sts);
+char* wifi_status2text(swc_wifi_status_t sts);
 char* auth_mode2text(int authmode);
 
-esp_err_t init_simple_wifi_core(wm_config_t *config);
+esp_err_t init_simple_wifi_core();
 
-void get_wifi_connection_data(t_wifi_connection_data *data);
+void get_wifi_connection_data(swc_connection_data_t *data);
 cJSON* swc_get_ap_list_json();
 
 bool swc_get_handler(httpd_req_t *req);
+
+esp_err_t swc_erase_config();
 
 
 #endif /* SIMPLE_WIFI_CORE_SWC_NET_H_ */

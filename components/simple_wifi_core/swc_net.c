@@ -1,4 +1,7 @@
 /*
+ *
+ * Simple WiFi Core
+ *
  * swc_net.c
  *
  *  Created on: 06.11.2026
@@ -18,18 +21,22 @@ static char HTTP_PRAGME_DATA[]= "no-cache";
 extern const uint8_t wifi_html_start[] asm("_binary_wifi_html_start");
 extern const uint8_t wifi_html_end[] asm("_binary_wifi_html_end");
 
-static t_wifi_connection_data swc_data;
+static swc_connection_data_t swc_data;
 
 static TimerHandle_t timer4tasktimer_tick = NULL;
 
 static EventGroupHandle_t s_wifi_event_group;
 
-static QueueHandle_t wm_task_queue;
+//static QueueHandle_t wm_task_queue;
 static QueueHandle_t wm_event_queue;
 
 static SemaphoreHandle_t wifi_connection_data_mutex = NULL;
 
 static cJSON *ap_array = NULL;
+
+static esp_err_t swc_read_config();
+static esp_err_t swc_store_config();
+
 
 bool x_lock_wifi_connection_data(int delayMillies) {
 
@@ -47,11 +54,11 @@ void x_unlock_wifi_connection_data() {
 	xSemaphoreGive(wifi_connection_data_mutex);
 }
 
-void get_wifi_connection_data(t_wifi_connection_data *data) {
-	memset(data, 0, sizeof(t_wifi_connection_data));
+void get_wifi_connection_data(swc_connection_data_t *data) {
+	memset(data, 0, sizeof(swc_connection_data_t));
 
-	if ( lock_wifi_connection_data(1000)) {
-		memcpy(data, &swc_data, sizeof(t_wifi_connection_data));
+	if ( lock_wifi_connection_data(SEM_TAKE_WAIT_MILLIES)) {
+		memcpy(data, &swc_data, sizeof(swc_connection_data_t));
 		unlock_wifi_connection_data();
 	} else {
 		ESP_LOGE(TAG, "%s: lock_wifi_connection_data failed", __func__);
@@ -69,7 +76,7 @@ char* wifi_mode2text(wifi_mode_t mode) {
 	default:              return "???";
 	}
 }
-char* wifi_status2text(t_wifi_status sts) {
+char* wifi_status2text(swc_wifi_status_t sts) {
 	switch(sts) {
 	case s_wifi_init: return "INIT";
 
@@ -115,7 +122,7 @@ char* auth_mode2text(int authmode) {
     }
 }
 
-char* swc_task2text(wm_task_idx_t task) {
+char* swc_task2text(swc_task_idx_t task) {
 	switch(task) {
 	case wmt_start_ap:    return "T_START_AP";
 	case wmt_stop_ap:     return "T_STOP_AP";
@@ -138,7 +145,7 @@ char *swc_task_status2text(swc_task_status_t status) {
 	}
 }
 
-char *swc_event2text(wm_event_t event) {
+char *swc_event2text(swc_event_t event) {
 	switch (event) {
 	case APEVT_NONE:             return "E_NONE";
 	case APEVT_STA_STARTED:      return "E_STA_STARTED";
@@ -244,7 +251,7 @@ static esp_err_t swc_start_wifi_scan() {
 }
 
 
-static int swc_get_cycle_for_task4start(wm_task_idx_t task ){
+static int swc_get_cycle_for_task4start(swc_task_idx_t task ){
 
 	if ( task < 0 || task >= wmt_max) {
 		ESP_LOGE(TAG, "%s: invalid task %d", __func__, task);
@@ -258,7 +265,7 @@ static int swc_get_cycle_for_task4start(wm_task_idx_t task ){
 	return -1;
 }
 
-static int swc_get_cycle_for_task4check_run(wm_task_idx_t task ){
+static int swc_get_cycle_for_task4check_run(swc_task_idx_t task ){
 	if ( task < 0 || task >= wmt_max) {
 		ESP_LOGE(TAG, "%s: invalid task %d", __func__, task);
 		return -1;
@@ -266,7 +273,7 @@ static int swc_get_cycle_for_task4check_run(wm_task_idx_t task ){
 	return 60;
 }
 
-static int swc_get_cycle_for_task4rearm(wm_task_idx_t task ){
+static int swc_get_cycle_for_task4rearm(swc_task_idx_t task ){
 
 	if ( task < 0 || task >= wmt_max) {
 		ESP_LOGE(TAG, "%s: invalid task %d", __func__, task);
@@ -281,13 +288,13 @@ static int swc_get_cycle_for_task4rearm(wm_task_idx_t task ){
 	return -1;
 }
 
-static wm_task_data_t *swc_add_task(wm_task_idx_t task ){
+static swc_task_data_t *swc_add_task(swc_task_idx_t task ){
 	if ( task < 0 || task >= wmt_max) {
 		ESP_LOGE(TAG, "%s: invalid task %d", __func__, task);
 		return NULL;
 	}
 
-	wm_task_data_t *t = &swc_data.tasks[task];
+	swc_task_data_t *t = &swc_data.tasks[task];
 
 	t->is_triggered = true;
 
@@ -318,13 +325,13 @@ static wm_task_data_t *swc_add_task(wm_task_idx_t task ){
 	return t;
 }
 
-static wm_task_data_t *swc_stop_task(wm_task_idx_t task ){
+static swc_task_data_t *swc_stop_task(swc_task_idx_t task ){
 	if ( task < 0 || task >= wmt_max) {
 		ESP_LOGE(TAG, "%s: invalid task %d", __func__, task);
 		return NULL;
 	}
 
-	wm_task_data_t *t = &swc_data.tasks[task];
+	swc_task_data_t *t = &swc_data.tasks[task];
 
 	if ( t->status == swcts_idle) {
 		ESP_LOGI(TAG, "%s: task:%s, status is IDLE"
@@ -356,7 +363,7 @@ static wm_task_data_t *swc_stop_task(wm_task_idx_t task ){
 }
 
 
-static esp_err_t swc_add_event(wm_queue_message_t *msg){
+static esp_err_t swc_add_event(swc_queue_message_t *msg){
 
 	ESP_LOGI(TAG, "%s: store event %d(%s)", __func__, msg->code, swc_event2text(msg->code));
 
@@ -388,8 +395,8 @@ static void swc_wifi_event_handler(
 		void *event_data)
 {
 	char info[64];
-	wm_event_t evt;
-	wm_queue_message_t msg = {.code=0, .param.ptr=NULL};
+	swc_event_t evt;
+	swc_queue_message_t msg = {.code=0, .param.ptr=NULL};
 
 	//ESP_LOGI(TAG, "%s: base:%s, id:%d", __func__ , event_base, event_id);
 	snprintf(info, sizeof(info), "%s: base:%s, id:%ld", __func__ , event_base, event_id);
@@ -497,7 +504,7 @@ static void swc_wifi_event_handler(
 			);
 			// store the evt results
 			swc_data.scan_number = 0;
-			if ( lock_wifi_connection_data(200)) {
+			if ( lock_wifi_connection_data(SEM_TAKE_WAIT_MILLIES)) {
 				swc_data.scan_number = event->number;
 				unlock_wifi_connection_data();
 			}
@@ -533,7 +540,7 @@ static void swc_wifi_event_handler(
 			evt = APEVT_STA_CONNECTED;
 			ip_event_got_ip_t *event = (ip_event_got_ip_t *) event_data;
 			// store some IP Info
-			if ( lock_wifi_connection_data(200)) {
+			if ( lock_wifi_connection_data(SEM_TAKE_WAIT_MILLIES)) {
 				// store some network info ...
 				memcpy(&swc_data.sta_ip_info, &event->ip_info, sizeof(swc_data.sta_ip_info));
 				unlock_wifi_connection_data();
@@ -563,15 +570,16 @@ static void swc_wifi_event_handler(
 
 static void swc_check_sta_credentials() {
 	// check credentials
-	if ( memcmp(swc_data.wifi_sta_config.sta.ssid, swc_data.sta_ssid, MAX_SSID_LEN) ||
-			memcmp(swc_data.wifi_sta_config.sta.password, swc_data.sta_passwd, MAX_PASSPHRASE_LEN)
+	if (
+			memcmp(swc_data.wifi_sta_config.sta.ssid, swc_data.cfg_sta.sta_ssid, MAX_SSID_LEN) ||
+			memcmp(swc_data.wifi_sta_config.sta.password, swc_data.cfg_sta.sta_password, MAX_PASSPHRASE_LEN)
 	) {
 		// credentials changed
-		memcpy(swc_data.wifi_sta_config.sta.ssid, swc_data.sta_ssid, sizeof(swc_data.wifi_sta_config.sta.ssid));
+		memcpy(swc_data.wifi_sta_config.sta.ssid, swc_data.cfg_sta.sta_ssid, sizeof(swc_data.wifi_sta_config.sta.ssid));
 
-		if ( strlen(swc_data.sta_passwd) > 0) {
+		if ( strlen(swc_data.cfg_sta.sta_password) > 0) {
 			swc_data.wifi_sta_config.sta.threshold.authmode = ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD;
-			memcpy(swc_data.wifi_sta_config.sta.password, swc_data.sta_passwd, sizeof(swc_data.wifi_sta_config.sta.password));
+			memcpy(swc_data.wifi_sta_config.sta.password, swc_data.cfg_sta.sta_password, sizeof(swc_data.wifi_sta_config.sta.password));
 		} else {
 			swc_data.wifi_sta_config.sta.threshold.authmode = WIFI_AUTH_OPEN;
 			memset(swc_data.wifi_sta_config.sta.password, 0, sizeof(swc_data.wifi_sta_config.sta.password));
@@ -590,11 +598,11 @@ static void swc_check_sta_credentials() {
 /**
  * process an event, generate tasks if necessary
  */
-static void swc_process_event(wm_queue_message_t *msg) {
+static void swc_process_event(swc_queue_message_t *msg) {
 
-	wm_event_t evt = msg->code;
+	swc_event_t evt = msg->code;
 
-	if ( !lock_wifi_connection_data(1000)) {
+	if ( !lock_wifi_connection_data(SEM_TAKE_WAIT_MILLIES)) {
 		ESP_LOGE(TAG, "%s: lock_wifi_connection_data failed, couldn't process event %d(%s)", __func__, evt, swc_event2text(evt));
 		return;
 	}
@@ -613,14 +621,14 @@ static void swc_process_event(wm_queue_message_t *msg) {
 		swc_data.sta_if_status = s_wifi_sta_started;
 		swc_data.retry_num = 0;
 
-		if ( strlen(swc_data.sta_ssid)) {
+		if ( strlen(swc_data.cfg_sta.sta_ssid)) {
 			// new task: connect
 			swc_add_task(wmt_connect);
 
 			ESP_LOGI(TAG, "%s: %s, try to connect with ap SSID:%s, STA status:%s"
 					, __func__
 					, evtname
-					, swc_data.sta_ssid
+					, swc_data.cfg_sta.sta_ssid
 					, wifi_status2text(swc_data.sta_if_status)
 			);
 		} else {
@@ -663,7 +671,7 @@ static void swc_process_event(wm_queue_message_t *msg) {
 		ESP_LOGI(TAG, "%s: %s, connected with ap SSID:%s,%s STA status:%s/%s, AP: status:%s"
 				, __func__
 				, evtname
-				, swc_data.sta_ssid
+				, swc_data.cfg_sta.sta_ssid
 				, apinfo
 				, wifi_status2text(swc_data.sta_if_status)
 				, wifi_status2text(swc_data.sta_connect_status)
@@ -683,7 +691,7 @@ static void swc_process_event(wm_queue_message_t *msg) {
 
 		int reason = -1;
 		{
-			wm_task_data_t *disc_task = swc_stop_task(wmt_disconnect);
+			swc_task_data_t *disc_task = swc_stop_task(wmt_disconnect);
 			if (disc_task) {
 				reason  = disc_task->content.ival;
 			}
@@ -720,7 +728,7 @@ static void swc_process_event(wm_queue_message_t *msg) {
 
 		// after max retries or not to try it again start AP if not up
 		if (
-				(!tryit_again || swc_data.retry_num >= MAX_WIFI_CONNECT_RETRY) &&
+				(!tryit_again || swc_data.retry_num >= swc_data.cfg_sta.max_connect_retries) &&
 				swc_data.ap_if_status == s_wifi_ap_stopped
 		) {
 
@@ -733,7 +741,7 @@ static void swc_process_event(wm_queue_message_t *msg) {
 					, __func__, evtname, swc_data.retry_num);
 		}
 
-		if (strlen(swc_data.sta_ssid)) {
+		if (strlen(swc_data.cfg_sta.sta_ssid)) {
 			if ( tryit_again) {
 				// if there's an STA ssid (always) try reconnect
 				swc_data.retry_num++;
@@ -805,39 +813,11 @@ static void swc_process_event(wm_queue_message_t *msg) {
 
 	// *********** WIFI scan events ***********************
 
-//	case APEVT_SCAN_START:
-//		// start wifi scan ( by CMD_SCAN_START or by cycle)
-//
-//		if ( wm_data.scan_repeats <= 0) {
-//			// new task: start initial wifi scan
-//			wm_data.scan_repeats = MAX_WIFI_SCAN_REPEATS;
-//
-//			swc_add_task(wmt_wifi_scan);
-//
-//			ESP_LOGI(TAG, "%s: %s, start wifi scan, %d repeats", __func__, evtname, wm_data.scan_repeats);
-//
-//		} else {
-//			wm_data.scan_repeats = MAX_WIFI_SCAN_REPEATS;
-//			ESP_LOGI(TAG, "%s: %s, wifi scan already triggered, reset repeats to %d", __func__, evtname, wm_data.scan_repeats);
-//
-//		}
-//		break;
-
 	case APEVT_SCAN_FAILED:
 		swc_stop_task(wmt_wifi_scan);
 
 		ESP_LOGW(TAG, "%s: %s, start of wifi scan failed", __func__, evtname);
 
-//		wm_data.scan_repeats--;
-//		if ( wm_data.scan_repeats > 0 ) {
-//			// Start a new WiFi Scan
-//			swc_add_task(wmt_wifi_scan);
-//
-//			ESP_LOGI(TAG, "%s, %s, start wifi scan, repeats:%d", __func__, evtname, wm_data.scan_repeats);
-//
-//		} else {
-//			ESP_LOGI(TAG, "%s: %s, no more wifi scan repeats", __func__, evtname);
-//		}
 		break;
 
 	case APEVT_SCAN_DONE:
@@ -897,51 +877,26 @@ static void swc_process_event(wm_queue_message_t *msg) {
 				, ap_number
 		);
 
-//		wm_data.scan_repeats--;
-//		if ( wm_data.scan_repeats > 0 ) {
-//			swc_add_task(wmt_wifi_scan);
-//			ESP_LOGI(TAG, "%s, %s, start wifi scan, repeats:%d", __func__, evtname, wm_data.scan_repeats);
-//
-//		} else {
-//			ESP_LOGI(TAG, "%s: %s, no more wifi scan repeats", __func__, evtname);
-//		}
 		break;
 
 		// ******** CMD bits **********************************
 
 	case APEVT_CMD_SCAN_START:
 		// trigger a new WIFI scan
-//		if ( wm_data.scan_repeats <= 0) {
-//			// new task: start initial wifi scan
-//			wm_data.scan_repeats = MAX_WIFI_SCAN_REPEATS;
-//
-//			swc_add_task(wmt_wifi_scan);
-//
-//			ESP_LOGI(TAG, "%s: %s, start wifi scan, %d repeats", __func__, evtname, wm_data.scan_repeats);
-//
-//		} else {
-//			wm_data.scan_repeats = MAX_WIFI_SCAN_REPEATS;
-//			ESP_LOGI(TAG, "%s: %s, wifi scan already triggered, reset repeats to %d", __func__, evtname, wm_data.scan_repeats);
-//
-//		}
-
 		swc_add_task(wmt_wifi_scan);
 
 		ESP_LOGI(TAG, "%s: %s, start wifi scan", __func__, evtname);
 
-//		swc_add_task(wmt_wifi_scan);
-//		ESP_LOGI(TAG, "%s, %s, start wifi scan", __func__, evtname);
 		break;
 
 	case APEVT_CMD_RECONFIGURE:
 		evtname = "CMD_RECONFIGURE";
 
 		swc_data.retry_num = 0;
-		//wm_data.scan_repeats = 0;
 		esp_wifi_scan_stop();
 
 		{
-			wm_task_data_t *disc_task = swc_add_task(wmt_disconnect);
+			swc_task_data_t *disc_task = swc_add_task(wmt_disconnect);
 			if ( disc_task) {
 				disc_task->content.ival = WIFI_REASON_UNSPECIFIED;
 			} else {
@@ -951,8 +906,8 @@ static void swc_process_event(wm_queue_message_t *msg) {
 		ESP_LOGI(TAG, "%s: %s, reconfigure STA to ap SSID:%s, password:%s, status STA:%s, AP:%s"
 				, __func__
 				, evtname
-				, swc_data.sta_ssid
-				, swc_data.sta_passwd
+				, swc_data.cfg_sta.sta_ssid
+				, swc_data.cfg_sta.sta_password
 				, wifi_status2text(swc_data.sta_if_status)
 				, wifi_status2text(swc_data.ap_if_status)
 		);
@@ -985,20 +940,20 @@ static void swc_process_event(wm_queue_message_t *msg) {
 
 }
 
-static void swc_execute_task(wm_task_idx_t task) {
+static void swc_execute_task(swc_task_idx_t task) {
 
 	if ( task < 0 || task >= wmt_max) {
 		return; // out of range
 	}
 
-	wm_task_data_t *t = &swc_data.tasks[task];
+	swc_task_data_t *t = &swc_data.tasks[task];
 	esp_err_t rc = ESP_OK;
 	char *info="";
 
 	char msginfo[64];
 	snprintf(msginfo, sizeof(msginfo),"task:%d(%s)",task, swc_task2text(task));
 
-	wm_queue_message_t newmsg={.code=0, .param.ptr = NULL};
+	swc_queue_message_t newmsg={.code=0, .param.ptr = NULL};
 
 	t->status = swcts_started;
 	t->cycle = swc_get_cycle_for_task4check_run(task);
@@ -1115,7 +1070,7 @@ static void swc_process_tasks() {
 		return;
 	}
 
-	if ( !lock_wifi_connection_data(1000)) {
+	if ( !lock_wifi_connection_data(SEM_TAKE_WAIT_MILLIES)) {
 		ESP_LOGE(TAG, "%s: lock_wifi_connection_data failed, couldn't process task:%d(%s)", __func__, bits, swc_task2text(bits));
 		return;
 	}
@@ -1126,8 +1081,8 @@ static void swc_process_tasks() {
 
 	// logging tasks
 	char *tz="";
-	for ( wm_task_idx_t task=0; task < wmt_max; task++) {
-		wm_task_data_t *t=&swc_data.tasks[task];
+	for ( swc_task_idx_t task=0; task < wmt_max; task++) {
+		swc_task_data_t *t=&swc_data.tasks[task];
 		char tx[32];
 		snprintf(tx,sizeof(tx)," %s/%s/%d/%c"
 				, swc_task2text(task)
@@ -1159,7 +1114,7 @@ static void swc_process_tasks() {
 			ESP_LOGE(TAG, "%s: unexpected active task %d", __func__, swc_data.active_task);
 			return;
 		}
-		wm_task_data_t *t=&swc_data.tasks[swc_data.active_task];
+		swc_task_data_t *t=&swc_data.tasks[swc_data.active_task];
 
 		ESP_LOGI(TAG, "%s: process active task:%s, cycle:%d"
 				,__func__
@@ -1191,10 +1146,10 @@ static void swc_process_tasks() {
 	} else {
 		// no active task, look for a new one
 
-		wm_task_idx_t task_to_start = wmt_none;
+		swc_task_idx_t task_to_start = wmt_none;
 
-		for ( wm_task_idx_t task=0; task < wmt_max; task++) {
-			wm_task_data_t *t=&swc_data.tasks[task];
+		for ( swc_task_idx_t task=0; task < wmt_max; task++) {
+			swc_task_data_t *t=&swc_data.tasks[task];
 
 			switch (t->status) {
 			case swcts_idle: // nothing to do
@@ -1240,7 +1195,7 @@ static void swc_process_tasks() {
 
 			swc_execute_task(task_to_start);
 
-			wm_task_data_t *t=&swc_data.tasks[task_to_start];
+			swc_task_data_t *t=&swc_data.tasks[task_to_start];
 
 			ESP_LOGI(TAG, "%s: task:%s, started, status:%s, cycles:%d"
 					, __func__
@@ -1254,8 +1209,8 @@ static void swc_process_tasks() {
 
 	// Stop timer if there are no active tasks
 	int cnt_tasks=0;
-	for ( wm_task_idx_t task=0; task < wmt_max; task++) {
-		wm_task_data_t *t=&swc_data.tasks[task];
+	for ( swc_task_idx_t task=0; task < wmt_max; task++) {
+		swc_task_data_t *t=&swc_data.tasks[task];
 		if ( t->status == swcts_idle)
 			continue;
 		cnt_tasks++;
@@ -1281,19 +1236,110 @@ static void swc_process_tasks() {
 static void swc_main_task(void* arg) {
 	ESP_LOGI(TAG, "%s: start", __func__);
 
+
+	// *****************  start network service main loop ****************************
+
+	swc_queue_message_t evt;
+
+	while(1) {
+
+		// wait for event
+		BaseType_t rcq = xQueueReceive( wm_event_queue, &evt, pdMS_TO_TICKS(QUEUE_TIMEOUT_MILLIES));
+
+		if( rcq == pdTRUE ) {
+			// has event
+			swc_process_event(&evt);
+		}
+
+		swc_process_tasks();
+
+	} // while
+}
+
+/**
+ * overwrite config ( default or got from storage)
+ * /
+esp_err_t set_wifi_connection_data(swc_config_t *config) {
+	memset(&swc_data, 0, sizeof(swc_data));
+
+	memcpy(&swc_data.cfg, config, sizeof(swc_data.cfg));
+
+//	strlcpy(swc_data.cfg.ap_ssid, (config->ap_ssid? config->ap_ssid:"esp32"), sizeof(swc_data.cfg.ap_ssid));
+//	strlcpy(swc_data.cfg.ap_password,(config->ap_password ? config->ap_password : "esp32pass"), sizeof(swc_data.cfg.ap_password));
+//	swc_data.cfg.ap_channel = config->ap_channel;
+//
+//	strlcpy(swc_data.url, HTTP_URL_WIFI_MANAGER_ROOT, sizeof(swc_data.url));
+//	strlcat(swc_data.url, (config->url ? config->url :"wm.html"), sizeof(swc_data.url));
+//
+//	strlcpy(swc_data.jsonroot, HTTP_URL_WIFI_MANAGER_ROOT, sizeof(swc_data.jsonroot));
+//	strlcat(swc_data.jsonroot, (config->jsonroot ? config->jsonroot :"wm"), sizeof(swc_data.jsonroot));
+//
+//	strlcpy(swc_data.hostname, (config->hostname? config->hostname: "donkey"), sizeof(swc_data.hostname));
+
+	// TODO from storage!!
+	//strlcpy(wm_data.sta_ssid, "XXXX", sizeof(wm_data.sta_ssid));
+	//strlcpy(wm_data.sta_passwd, "YYYYYYYY", sizeof(wm_data.sta_passwd));
+
+	ESP_LOGI(TAG, "%s: AP:%s/%s/%d, STA:%s/%s, hostname:%s, url:%s, jsonroot:%s"
+			, __func__
+			, swc_data.cfg_ap.ap_ssid
+			, swc_data.cfg_ap.ap_password
+			, swc_data.cfg_ap.ap_channel
+			, swc_data.cfg_sta.sta_ssid
+			, swc_data.cfg_sta.sta_password
+			, swc_data.cfg_sys.hostname
+			, swc_data.cfg_sys.url
+			, swc_data.cfg_sys.jsonroot
+	);
+	return ESP_OK;
+}
+// */
+
+
+/**
+ * Initialize Simple Wifi Core
+ */
+esp_err_t init_simple_wifi_core() {
+	esp_err_t rc = ESP_OK;
+	ESP_LOGI(TAG, "%s: start, ", __func__);
+
+	// load config from storage,
+	// if the configuration does not exist, create one with default values
+	swc_read_config();
+
+	// create system resources first before creating main task
+	timer4tasktimer_tick = xTimerCreate(
+			NULL,
+			pdMS_TO_TICKS(TIMER4TASKTIMER_TICK_TIME),
+			pdTRUE,
+			( void * ) 0,
+			swc_cb_tasktimer_tick);
+
+	wifi_connection_data_mutex = xSemaphoreCreateMutex();
+    s_wifi_event_group = xEventGroupCreate();
+	//wm_task_queue = xQueueCreate( DEFAULT_QUEUE_SIZE, sizeof( swc_queue_message_t) );
+	wm_event_queue = xQueueCreate( DEFAULT_QUEUE_SIZE, sizeof( swc_queue_message_t) );
+
+    // **** Init configuration ****
+	//rc = set_wifi_connection_data(config);
+
 	// reset tasks
 	memset(&swc_data.tasks, 0, sizeof(swc_data.tasks));
 	swc_data.active_task = wmt_none;
 
 	strlcpy(swc_data.response_msg, "OK", sizeof(swc_data.response_msg));
 
+	swc_config_ap_t  *cfg_ap  = &swc_data.cfg_ap;
+	swc_config_sta_t *cfg_sta = &swc_data.cfg_sta;
+	swc_config_sys_t *cfg_sys = &swc_data.cfg_sys;
+
 	// **** Initialize interfaces ****
 
 	swc_data.esp_netif_sta = esp_netif_create_default_wifi_sta();
 
 	// set hostname before interface comes up
-	if ( strlen(swc_data.hostname))
-		ESP_ERROR_CHECK_WITHOUT_ABORT(esp_netif_set_hostname(swc_data.esp_netif_sta, swc_data.hostname));
+	if ( strlen(cfg_sys->hostname))
+		ESP_ERROR_CHECK_WITHOUT_ABORT(esp_netif_set_hostname(swc_data.esp_netif_sta, cfg_sys->hostname));
 
 	swc_data.esp_netif_ap = esp_netif_create_default_wifi_ap();
 
@@ -1317,22 +1363,23 @@ static void swc_main_task(void* arg) {
 			NULL));
 
 	// **** Initialize AP *************************************
-	swc_data.wifi_ap_config.ap.channel = ESP_AP_WIFI_CHANNEL;
-	swc_data.wifi_ap_config.ap.max_connection = MAX_STA_CONN;
+	// TODO set bandwith, hidden flag
+	swc_data.wifi_ap_config.ap.channel = cfg_ap->ap_channel; //ESP_AP_WIFI_CHANNEL;
+	swc_data.wifi_ap_config.ap.max_connection = cfg_ap->max_connection;
 	swc_data.wifi_ap_config.ap.pmf_cfg.required = false;
 
 	// set AP SSID
-	memcpy(swc_data.wifi_ap_config.ap.ssid, swc_data.ap_ssid, sizeof(swc_data.wifi_ap_config.ap.ssid));
-	swc_data.wifi_ap_config.ap.ssid_len = strlen(swc_data.ap_ssid);
+	memcpy(swc_data.wifi_ap_config.ap.ssid, cfg_ap->ap_ssid, sizeof(swc_data.wifi_ap_config.ap.ssid));
+	swc_data.wifi_ap_config.ap.ssid_len = strlen(cfg_ap->ap_ssid);
 
 	// set AP connect credentials
-	if ( strlen(swc_data.ap_passwd) < WPA2_MINIMUM_PASSWORD_LENGTH ){
+	if ( strlen(cfg_ap->ap_password) < WPA2_MINIMUM_PASSWORD_LENGTH ){
 		swc_data.wifi_ap_config.ap.authmode = WIFI_AUTH_OPEN;
 		memset( swc_data.wifi_ap_config.ap.password, 0, sizeof(swc_data.wifi_ap_config.ap.password) );
 
 	} else {
 		swc_data.wifi_ap_config.ap.authmode = WIFI_AUTH_WPA2_PSK;
-		memcpy(swc_data.wifi_ap_config.ap.password, swc_data.ap_passwd, sizeof(swc_data.wifi_ap_config.ap.password));
+		memcpy(swc_data.wifi_ap_config.ap.password, cfg_ap->ap_password, sizeof(swc_data.wifi_ap_config.ap.password));
 	}
 
 	// DHCP AP configuration
@@ -1350,18 +1397,18 @@ static void swc_main_task(void* arg) {
 	//TODO ESP_ERROR_CHECK(esp_wifi_set_bandwidth(WIFI_IF_AP, wifi_settings.ap_bandwidth));
 	//TODO ESP_ERROR_CHECK(esp_wifi_set_ps(wifi_settings.sta_power_save));
 
-	ESP_LOGI(TAG, "%s: AP config finished. SSID:'%s' password:'%s' channel:%d",
+	ESP_LOGI(TAG, "%s: AP config finished. SSID:'%s' password:'%s' channel:%hhu",
 			__func__
-			, swc_data.ap_ssid
-			, swc_data.ap_passwd
-			, ESP_AP_WIFI_CHANNEL
+			, cfg_ap->ap_ssid
+			, cfg_ap->ap_password
+			, cfg_ap->ap_channel
 	);
 
 
 	// ****** Initialize STA ******************************************
 
 	swc_data.wifi_sta_config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
-	swc_data.wifi_sta_config.sta.failure_retry_cnt = MAX_WIFI_CONNECT_RETRY;
+	swc_data.wifi_sta_config.sta.failure_retry_cnt = cfg_sta->max_failure_retry_cnt;
 	// Authmode threshold resets to WPA2 as default if auth mode threshold equals WIFI_AUTH_OPEN
 	// and password matches WPA2 standards (password len => 8).
 	// If you want to connect the device to deprecated WEP/WPA networks, Please set the threshold value
@@ -1370,11 +1417,11 @@ static void swc_main_task(void* arg) {
 	swc_data.wifi_sta_config.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
 
 
-	memcpy(swc_data.wifi_sta_config.sta.ssid, swc_data.sta_ssid, sizeof(swc_data.wifi_sta_config.sta.ssid));
+	memcpy(swc_data.wifi_sta_config.sta.ssid, cfg_sta->sta_ssid, sizeof(swc_data.wifi_sta_config.sta.ssid));
 
-	if ( strlen(swc_data.sta_passwd) >= 8) {
+	if ( strlen(cfg_sta->sta_password) >= 8) {
 		swc_data.wifi_sta_config.sta.threshold.authmode = ESP_WIFI_SCAN_AUTH_MODE_THRESHOLD;
-		memcpy(swc_data.wifi_sta_config.sta.password, swc_data.sta_passwd, sizeof(swc_data.wifi_sta_config.sta.password));
+		memcpy(swc_data.wifi_sta_config.sta.password, cfg_sta->sta_password, sizeof(swc_data.wifi_sta_config.sta.password));
 	} else {
 		swc_data.wifi_sta_config.sta.threshold.authmode = WIFI_AUTH_OPEN;
 		memset(swc_data.wifi_sta_config.sta.password, 0, sizeof(swc_data.wifi_sta_config.sta.password));
@@ -1384,47 +1431,43 @@ static void swc_main_task(void* arg) {
 	ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &swc_data.wifi_sta_config) );
 
 	// decide processing mode
-	//wm_data.wifi_mode = WIFI_MODE_NULL;
 	wifi_mode_t wifi_mode = WIFI_MODE_NULL;
 
-	if (strlen(swc_data.sta_ssid)) {
+	if (strlen(cfg_sta->sta_ssid)) {
 		// with configured SSID start STA interface only,
 		// it's not necessary to bring the AP up for now
 		// try to connect
-
-		//wm_data.
 		wifi_mode = WIFI_MODE_STA;
-
 		swc_data.ap_if_status = s_wifi_ap_stopped;
 		swc_data.sta_if_status = s_wifi_sta_starting;
-		//wm_data.wm_mode = wmm_sta;
 
-		// to early XXX
-		// wm_add_task(wmt_start_sta, NULL);
 	} else {
 		// without a configured SSID we need the AP interface on start (STA is needed for WIFI scan)
 		// but mode is AP only
-		//wm_data.
 		wifi_mode = WIFI_MODE_APSTA;
 		swc_data.ap_if_status = s_wifi_ap_starting;
 		swc_data.sta_if_status = s_wifi_sta_not_configured;
-		//wm_data.wm_mode = wmm_ap;
-
-		//wm_add_task(wmt_start_sta, NULL);
-		//wm_add_task(wmt_start_ap, NULL);
 	}
 
-	ESP_LOGI(TAG, "%s: STA config finished. SSID:'%s' password:'%s'"
+	ESP_LOGI(TAG, "%s: STA config finished. SSID:'%s' password:'%s', max_connect_retries:%d, max_failure_retry_cnt:%d"
 			, __func__
 			, swc_data.wifi_sta_config.sta.ssid
 			, swc_data.wifi_sta_config.sta.password
+			, swc_data.cfg_sta.max_connect_retries
+			, swc_data.cfg_sta.max_failure_retry_cnt
+	);
+
+	ESP_LOGI(TAG, "%s: SYS config, url:'%s', jsonroot:'%s', hostname:'%s'"
+			, __func__
+			, swc_data.cfg_sys.url
+			, swc_data.cfg_sys.jsonroot
+			, swc_data.cfg_sys.hostname
 	);
 
 	// ***** Start WiFi ***************************************
 	ESP_LOGI(TAG,"%s: start wifi with mode %s, status AP:%s, STA:%s"
 			, __func__
-			//, (wm_data.wifi_mode==WIFI_MODE_STA ? "STA" : WIFI_MODE_APSTA ? "APSTA" : "???")
-			, (wifi_mode==WIFI_MODE_STA ? "STA" : WIFI_MODE_APSTA ? "APSTA" : "???")
+			, wifi_mode2text(wifi_mode)
 			, wifi_status2text(swc_data.ap_if_status)
 			, wifi_status2text(swc_data.sta_if_status)
 
@@ -1433,83 +1476,6 @@ static void swc_main_task(void* arg) {
 	ESP_ERROR_CHECK(esp_wifi_set_mode(wifi_mode));
 
 	ESP_ERROR_CHECK(esp_wifi_start());
-
-	// *****************  start network service main loop ****************************
-
-	wm_queue_message_t evt;
-
-	while(1) {
-
-		// wait for event
-		BaseType_t rcq = xQueueReceive( wm_event_queue, &evt, pdMS_TO_TICKS(QUEUE_TIMEOUT_MILLIES));
-
-		if( rcq == pdTRUE ) {
-			// has event
-			swc_process_event(&evt);
-		}
-
-		swc_process_tasks();
-
-	} // while
-}
-
-/**
- * TODO get it from storage
- */
-esp_err_t init_wifi_connection_data(wm_config_t *config) {
-	memset(&swc_data, 0, sizeof(swc_data));
-
-	strlcpy(swc_data.ap_ssid, (config->ap_ssid? config->ap_ssid:"esp32"), sizeof(swc_data.ap_ssid));
-	strlcpy(swc_data.ap_passwd,(config->ap_password ? config->ap_password : "esp32pass"), sizeof(swc_data.ap_passwd));
-	swc_data.ap_channel = config->ap_channel;
-
-	strlcpy(swc_data.url, HTTP_URL_WIFI_MANAGER_ROOT, sizeof(swc_data.url));
-	strlcat(swc_data.url, (config->url ? config->url :"wm.html"), sizeof(swc_data.url));
-	strlcpy(swc_data.jsonroot, HTTP_URL_WIFI_MANAGER_ROOT, sizeof(swc_data.jsonroot));
-	strlcat(swc_data.jsonroot, (config->jsonroot ? config->jsonroot :"wm"), sizeof(swc_data.jsonroot));
-
-	strlcpy(swc_data.hostname, (config->hostname? config->hostname: "donkey"), sizeof(swc_data.hostname));
-
-	// TODO from storage!!
-	//strlcpy(wm_data.sta_ssid, "XXXX", sizeof(wm_data.sta_ssid));
-	//strlcpy(wm_data.sta_passwd, "YYYYYYYY", sizeof(wm_data.sta_passwd));
-
-	ESP_LOGI(TAG, "%s: AP:%s/%s/%d, STA:%s/%s, hostname:%s, url:%s, jsonroot:%s"
-			, __func__
-			, swc_data.ap_ssid
-			, swc_data.ap_passwd
-			, swc_data.ap_channel
-			, swc_data.sta_ssid
-			, swc_data.sta_passwd
-			, swc_data.hostname
-			, swc_data.url
-			, swc_data.jsonroot
-	);
-	return ESP_OK;
-}
-
-/**
- * Initialize Simple Wifi Core
- */
-esp_err_t init_simple_wifi_core(wm_config_t *config) {
-	esp_err_t rc = ESP_OK;
-	ESP_LOGI(TAG, "%s: start, ", __func__);
-
-	// create system resources first before creating main task
-	timer4tasktimer_tick = xTimerCreate(
-			NULL,
-			pdMS_TO_TICKS(TIMER4TASKTIMER_TICK_TIME),
-			pdTRUE,
-			( void * ) 0,
-			swc_cb_tasktimer_tick);
-
-	wifi_connection_data_mutex = xSemaphoreCreateMutex();
-    s_wifi_event_group = xEventGroupCreate();
-	wm_task_queue = xQueueCreate( DEFAULT_QUEUE_SIZE, sizeof( wm_queue_message_t) );
-	wm_event_queue = xQueueCreate( DEFAULT_QUEUE_SIZE, sizeof( wm_queue_message_t) );
-
-    // **** Init configuration ****
-	rc = init_wifi_connection_data(config);
 
 	const uint32_t sz_stack = 8192;//4096; //2048;
 	TaskHandle_t xTaskHandle=NULL;
@@ -1526,17 +1492,27 @@ esp_err_t init_simple_wifi_core(wm_config_t *config) {
  * Reconfigure STA configuration with new SSID and password
  */
 static esp_err_t swc_reconfigure_wifi_sta(char *ssid, char *password) {
-	ESP_LOGI(TAG, "%s: ssid:%s password:%s", __func__, (ssid?ssid:""), (password?password:""));
 
-	if ( lock_wifi_connection_data(200)) {
+	if ( lock_wifi_connection_data(SEM_TAKE_WAIT_MILLIES)) {
 
-		strlcpy(swc_data.sta_ssid, (ssid?ssid:""), sizeof(swc_data.sta_ssid));
-		strlcpy(swc_data.sta_passwd, (password?password:""), sizeof(swc_data.sta_passwd));
+		// changed?
+		if (
+				strcmp(swc_data.cfg_sta.sta_ssid, NVL(ssid,"")) ||
+				strcmp(swc_data.cfg_sta.sta_password, NVL(password,""))
+		) {
+			ESP_LOGI(TAG, "%s: ssid:'%s' password:'%s', changed, store it", __func__, NVL(ssid,""), NVL(password,""));
+
+			strlcpy(swc_data.cfg_sta.sta_ssid, (ssid?ssid:""), sizeof(swc_data.cfg_sta.sta_ssid));
+			strlcpy(swc_data.cfg_sta.sta_password, (password?password:""), sizeof(swc_data.cfg_sta.sta_password));
+
+			swc_store_config();
+		} else {
+			ESP_LOGI(TAG, "%s: ssid:'%s' password:'%s', no changes", __func__, NVL(ssid,""), NVL(password,""));
+		}
 
 		unlock_wifi_connection_data();
-		//xEventGroupSetBits(s_wifi_event_group, APEVT_CMD_RECONFIGURE);
-		//wm_add_event(APEVT_CMD_RECONFIGURE, NULL);
-		wm_queue_message_t msg={.code=APEVT_CMD_RECONFIGURE, .param.ptr=NULL};
+
+		swc_queue_message_t msg={.code=APEVT_CMD_RECONFIGURE, .param.ptr=NULL};
 		swc_add_event(&msg);
 
 	} else {
@@ -1552,7 +1528,7 @@ static esp_err_t swc_reconfigure_wifi_sta(char *ssid, char *password) {
 static void swc_trigger_start_wifi_scan() {
 	ESP_LOGI(TAG, "%s: triggered", __func__);
 	//xEventGroupSetBits(s_wifi_event_group, APEVT_CMD_SCAN_START);
-	wm_queue_message_t msg={.code=APEVT_CMD_SCAN_START, .param.ptr=NULL};
+	swc_queue_message_t msg={.code=APEVT_CMD_SCAN_START, .param.ptr=NULL};
 	swc_add_event(&msg);
 }
 
@@ -1564,7 +1540,7 @@ static void swc_trigger_new_mode(char *mode) {
 	ESP_LOGI(TAG, "%s: triggered, mode:'%s'", __func__, (mode?mode:""));
 	if ( mode && !strcasecmp(mode,"sta")) {
 		//xEventGroupSetBits(s_wifi_event_group, APEVT_CMD_AP_STOP);
-		wm_queue_message_t msg={.code=APEVT_CMD_AP_STOP, .param.ptr=NULL};
+		swc_queue_message_t msg={.code=APEVT_CMD_AP_STOP, .param.ptr=NULL};
 		swc_add_event(&msg);
 	} else {
 		ESP_LOGW(TAG,"%s: unexpected mode '%s'", __func__, (mode?mode:""));
@@ -1597,11 +1573,11 @@ static esp_err_t swc_get_handler_ap_status_json(httpd_req_t *req, bool include_a
 	cJSON *jsystem = cJSON_CreateObject();
 	cJSON_AddItemToObject(jmain, "sys", jsystem);
 
-	t_wifi_connection_data swc_data;
+	swc_connection_data_t swc_data;
 	get_wifi_connection_data(&swc_data);
 
 	// STA
-	cJSON_AddStringToObject(jsta, "ssid", (const char*)swc_data.sta_ssid);
+	cJSON_AddStringToObject(jsta, "ssid", (const char*)swc_data.cfg_sta.sta_ssid);
 	//cJSON_AddStringToObject(jsta, "pw", (const char*)wifi_connection_data.sta_passwd);
 
 	cJSON_AddStringToObject(jsta, "if_status", (const char*)wifi_status2text(swc_data.sta_if_status));
@@ -1620,7 +1596,7 @@ static esp_err_t swc_get_handler_ap_status_json(httpd_req_t *req, bool include_a
 	cJSON *jap = cJSON_CreateObject();
 	cJSON_AddItemToObject(jmain, "ap", jap);
 
-	cJSON_AddStringToObject(jap, "ssid", (const char*)swc_data.ap_ssid);
+	cJSON_AddStringToObject(jap, "ssid", (const char*)swc_data.cfg_ap.ap_ssid);
 	//cJSON_AddStringToObject(jap, "pw", (const char*)wifi_connection_data.ap_passwd);
 	cJSON_AddStringToObject(jap, "status", (const char*)wifi_status2text(swc_data.ap_if_status));
 	cJSON_AddStringToObject(jap, "ip", (const char*)DEFAULT_AP_IP);
@@ -1643,7 +1619,7 @@ static esp_err_t swc_get_handler_ap_status_json(httpd_req_t *req, bool include_a
 	if ( include_ap_list) {
 		swc_trigger_start_wifi_scan();
 
-		if(lock_wifi_connection_data(200)){
+		if(lock_wifi_connection_data(SEM_TAKE_WAIT_MILLIES)){
 
 			cJSON *ap_array = swc_get_ap_list_json();
 			cJSON_AddItemReferenceToObject(jmain, "aplist", ap_array);
@@ -1653,8 +1629,6 @@ static esp_err_t swc_get_handler_ap_status_json(httpd_req_t *req, bool include_a
 		} else {
 			strlcpy(txt, "Internal Error", sizeof(txt));
 		}
-//	} else {
-//		trigger_stop_wifi_scan();
 	}
 	cJSON_AddStringToObject(jmain, "result", (const char*)txt);
 
@@ -1668,8 +1642,6 @@ static esp_err_t swc_get_handler_ap_status_json(httpd_req_t *req, bool include_a
 
 	return ESP_OK;
 }
-
-
 
 static esp_err_t swc_get_handler_store_html(httpd_req_t *req) {
 	const size_t param_len=64;
@@ -1773,7 +1745,7 @@ static esp_err_t swc_get_handler_wifi_html(httpd_req_t *req) {
 		len = s - (char*)wifi_html_start;
 		httpd_resp_send_chunk(req, (char*)wifi_html_start, len);
 		// send replacement
-		httpd_resp_send_chunk(req, swc_data.jsonroot, strlen(swc_data.jsonroot));
+		httpd_resp_send_chunk(req, swc_data.cfg_sys.jsonroot, strlen(swc_data.cfg_sys.jsonroot));
 		// send the remains after found pattern
 		s+=l_search;
 		httpd_resp_send_chunk(req, s, (char*)wifi_html_end - s);
@@ -1791,15 +1763,15 @@ static esp_err_t swc_get_handler_wifi_html(httpd_req_t *req) {
 bool swc_get_handler(httpd_req_t *req) {
 
 
-	if(strstr(req->uri, swc_data.jsonroot) == req->uri) {
-		ESP_LOGI(TAG,"%s: jsonroot '%s' detected", __func__, swc_data.jsonroot);
+	if(strstr(req->uri, swc_data.cfg_sys.jsonroot) == req->uri) {
+		ESP_LOGI(TAG,"%s: jsonroot '%s' detected", __func__, swc_data.cfg_sys.jsonroot);
 
 		// xx_ap.json, xx_status.json or xx_store.html, with xx_ : jsonroot
 		char *urls[]={HTTP_URL_WIFI_MANAGER_AP, HTTP_URL_WIFI_MANAGER_STATUS, HTTP_URL_WIFI_MANAGER_STORE, NULL };
 		int i=0;
 		for (i=0; urls[i]; i++) {
-			char url[LEN_WIFI_MANAGER_URL];
-			strlcpy(url, swc_data.jsonroot, sizeof(url));
+			char url[LEN_SWC_URL];
+			strlcpy(url, swc_data.cfg_sys.jsonroot, sizeof(url));
 			strlcat(url, urls[i], sizeof(url));
 			if ( strstr(req->uri, url) == req->uri) {
 
@@ -1826,9 +1798,9 @@ bool swc_get_handler(httpd_req_t *req) {
 			return false;
 		}
 
-	} else if ( strcmp(req->uri, swc_data.url) == 0) {
+	} else if ( strcmp(req->uri, swc_data.cfg_sys.url) == 0) {
 		// wifi manager main page
-		ESP_LOGI(TAG,"%s: simple wifi core url '%s' detected", __func__, swc_data.url);
+		ESP_LOGI(TAG,"%s: simple wifi core url '%s' detected", __func__, swc_data.cfg_sys.url);
 		swc_get_handler_wifi_html(req);
 
 	} else {
@@ -1840,4 +1812,246 @@ bool swc_get_handler(httpd_req_t *req) {
 
 }
 
+// ****************** Storage Functions *****************************************
+esp_err_t swc_erase_config() {
+	nvs_handle handle;
+	esp_err_t rc;
 
+	rc = nvs_open(SWC_STORAGE_NAME_SPACE, NVS_READWRITE, &handle);
+
+	if (rc != ESP_OK) {
+		ESP_LOGE(TAG, "%s: nvs_open failed, namespace:'%s', rc:%d(%s)"
+				, __func__
+				, SWC_STORAGE_NAME_SPACE
+				, rc, esp_err_to_name(rc)
+		);
+		return rc;
+	}
+
+	nvs_erase_all(handle);
+
+	nvs_close(handle);
+
+	ESP_LOGI(TAG, "%s: erase namespace:'%s', success", __func__, SWC_STORAGE_NAME_SPACE);
+
+	return ESP_OK;
+}
+/**
+ * retrieve an item
+ * return
+ *    true - data retrieved from storage
+ *    false - data not found or size doesn't match, keep content
+ */
+static bool swc_read_config_blob(nvs_handle handle, char *name, void *dest, size_t sz_dest) {
+	esp_err_t rc = ESP_OK;
+
+	size_t sz = 0;
+
+	do {
+		rc = nvs_get_blob(handle, name, NULL, &sz);
+		if ( rc != ESP_OK) {
+			ESP_LOGW(TAG, "%s: item:'%s', not found", __func__, name);
+			break;
+		}
+
+		if ( sz != sz_dest ) {
+			ESP_LOGE(TAG, "%s: item:'%s', size differs, stored:%d, requested:%d, ", __func__, name, sz, sz_dest);
+			break;
+		}
+
+		rc = nvs_get_blob(handle, name, dest, &sz);
+		if ( rc != ESP_OK) {
+			ESP_LOGE(TAG, "%s: item:'%s', nvs_get_blob failed rc=%d(%s)", __func__, name, rc, esp_err_to_name(rc));
+			break;
+		}
+
+		ESP_LOGI(TAG, "%s: item:'%s', successfully retrieved", __func__, name);
+
+	} while(0);
+
+	return rc == ESP_OK ? true : false;
+}
+
+
+/**
+ * store an item
+ * return
+ *   true - content changed and saved
+ *   false - no changes or error
+ */
+static bool swc_store_config_blob(nvs_handle handle, char *name, void *blob, size_t sz_blob) {
+	esp_err_t rc = ESP_OK;
+	bool res = false;
+
+	void *ptr=calloc(sz_blob, sizeof(char));
+
+	do {
+		bool res = swc_read_config_blob(handle, name, ptr, sz_blob);
+		if (res) {
+			// item exists
+			if ( !memcmp(ptr, blob, sz_blob)) {
+				ESP_LOGI(TAG, "%s: item:'%s', not changed", __func__, name);
+				break; // no changes
+			}
+		}
+
+		// item doen't exist or is changed
+		ESP_LOGI(TAG, "%s: item:'%s', is changed (or doesn't exist), storage needed", __func__, name);
+
+		rc = nvs_set_blob(handle, name, blob, sz_blob);
+		if ( rc != ESP_OK) {
+			ESP_LOGI(TAG, "%s: item:'%s', nvs_set_blob failed, rc:%d(%s)", __func__, name, rc, esp_err_to_name(rc));
+			break;
+		}
+
+		ESP_LOGI(TAG, "%s: item:'%s', storage done", __func__, name);
+		res = true;
+
+	} while(0);
+
+	free(ptr);
+
+	return res;
+}
+
+/**
+ * stores the swc_data content into storage
+ */
+static esp_err_t swc_store_config() {
+	esp_err_t rc = ESP_OK;
+
+	ESP_LOGI(TAG, "%s: start", __func__);
+
+	nvs_handle handle;
+	bool nvs_commit_needed = false;
+
+	rc = nvs_open(SWC_STORAGE_NAME_SPACE, NVS_READWRITE, &handle);
+	if (rc != ESP_OK) {
+		ESP_LOGE(TAG, "%s: nvs_open failed, namespace:'%s', rc:%d(%s)"
+				, __func__
+				, SWC_STORAGE_NAME_SPACE
+				, rc, esp_err_to_name(rc)
+		);
+		return rc;
+	}
+
+	// store config as blobs
+	nvs_commit_needed |= swc_store_config_blob(handle, SWC_STORAGE_NAME_CFG_AP,  &swc_data.cfg_ap,  sizeof(swc_data.cfg_ap));
+	nvs_commit_needed |= swc_store_config_blob(handle, SWC_STORAGE_NAME_CFG_STA, &swc_data.cfg_sta, sizeof(swc_data.cfg_sta));
+	nvs_commit_needed |= swc_store_config_blob(handle, SWC_STORAGE_NAME_CFG_SYS, &swc_data.cfg_sys, sizeof(swc_data.cfg_sys));
+
+	if (nvs_commit_needed) {
+		nvs_commit(handle);
+		ESP_LOGI(TAG, "%s: changes committed", __func__);
+	} else {
+		ESP_LOGI(TAG, "%s: no changes", __func__);
+	}
+
+	nvs_close(handle);
+
+	return ESP_OK;
+}
+
+
+static esp_err_t swc_read_config() {
+	esp_err_t rc = ESP_OK;
+
+	enum storage_t {
+		store_none,
+		store_ap = 0x01,
+		store_sta = 0x02,
+		store_sys = 0x04,
+	} ;
+
+	enum storage_t storage = store_none;
+	nvs_handle handle;
+
+	rc = nvs_open(SWC_STORAGE_NAME_SPACE, NVS_READWRITE, &handle);
+	if (rc != ESP_OK){
+		ESP_LOGE(TAG, "%s: nvs_open failed, namespace:'%s', rc:%d(%s)"
+				, __func__
+				, SWC_STORAGE_NAME_SPACE
+				, rc, esp_err_to_name(rc)
+		);
+		return rc;
+	}
+
+	swc_config_ap_t cfg_ap = {
+			.ap_ssid = DEFAULT_AP_SSID,
+			.ap_password = DEFAULT_AP_PASSWORD,
+			.ap_channel = DEFAULT_AP_CHANNEL,
+			.ap_ssid_hidden = 0,
+			.ap_bandwidth = DEFAULT_AP_BANDWIDTH,
+			.max_connection = DEFAULT_AP_MAX_CONNECTIONS,
+	};
+	if (!swc_read_config_blob(handle, SWC_STORAGE_NAME_CFG_AP, &cfg_ap, sizeof(cfg_ap))) {
+		storage |= store_ap;
+	}
+
+	swc_config_sta_t cfg_sta = {
+			.sta_ssid = "",
+			.sta_password = "",
+			.sta_has_static_ip = false,
+			.max_connect_retries = DEFAULT_STA_MAX_CONNECT_RETRIES,
+			.max_failure_retry_cnt = DEFAULT_STA_MAX_FAILURE_RETRY_CNT,
+	};
+	if (!swc_read_config_blob(handle, SWC_STORAGE_NAME_CFG_STA, &cfg_sta, sizeof(cfg_sta))) {
+		storage |= store_sta;
+	}
+
+	swc_config_sys_t cfg_sys = {
+
+			.hostname = DEFAULT_AP_SSID,
+			.url = DEFAULT_SWC_URL,
+			.jsonroot = DEFAULT_JSON_ROOT,
+	};
+	if (!swc_read_config_blob(handle, SWC_STORAGE_NAME_CFG_SYS, &cfg_sys, sizeof(cfg_sys))) {
+		storage |= store_sys;
+	}
+
+	nvs_close(handle);
+
+	memcpy(&swc_data.cfg_ap, &cfg_ap, sizeof(swc_data.cfg_ap));
+	memcpy(&swc_data.cfg_sta, &cfg_sta, sizeof(swc_data.cfg_sta));
+	memcpy(&swc_data.cfg_sys, &cfg_sys, sizeof(swc_data.cfg_sys));
+
+	// store the items because they doesn't exist or the size is changed
+	if ( storage) {
+
+		// reopen storage
+		rc = nvs_open(SWC_STORAGE_NAME_SPACE, NVS_READWRITE, &handle);
+		if (rc != ESP_OK){
+			return rc;
+		}
+
+		if ( storage & store_ap) {
+			ESP_LOGI(TAG, "%s: storage AP needed", __func__);
+			rc = nvs_set_blob(handle, SWC_STORAGE_NAME_CFG_AP, &cfg_ap, sizeof(cfg_ap));
+
+		}
+		if ( storage & store_sta) {
+			ESP_LOGI(TAG, "%s: storage STA needed", __func__);
+			rc = nvs_set_blob(handle, SWC_STORAGE_NAME_CFG_STA, &cfg_sta, sizeof(cfg_sta));
+		}
+		if ( storage & store_sys) {
+			ESP_LOGI(TAG, "%s: storage SYS needed", __func__);
+			rc = nvs_set_blob(handle, SWC_STORAGE_NAME_CFG_SYS, &cfg_sys, sizeof(cfg_sys));
+		}
+
+		rc = nvs_commit(handle);
+		if ( rc != ESP_OK) {
+			ESP_LOGE(TAG, "%s: nvs_commit failed, rc=%d(%s)", __func__, rc, esp_err_to_name(rc));
+			return rc;
+		}
+
+		nvs_close(handle);
+
+	} else {
+		ESP_LOGI(TAG, "%s: no storage needed", __func__);
+	}
+
+	ESP_LOGI(TAG, "%s: done.", __func__);
+
+	return ESP_OK;
+
+}

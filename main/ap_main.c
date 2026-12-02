@@ -67,8 +67,7 @@ static esp_err_t root_get_handler(httpd_req_t *req) {
 		httpd_resp_send(req, (const char *)favicon_ico_start, favicon_size);
 
 	} else if ( swc_get_handler(req)) {
-		// wifi manager url processes
-		ESP_LOGI(TAG,"%s: was for wifi manager", __func__);
+		//  was for simple wifi core
 
 	} else if( strcmp(req->uri, HTTP_URL_ROOT) == 0 || strcmp(req->uri, HTTP_URL_MAIN) == 0){
 
@@ -79,7 +78,6 @@ static esp_err_t root_get_handler(httpd_req_t *req) {
 
 	} else {
 		httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "nothing found here\n");
-
 	}
 
     return ESP_OK;
@@ -150,25 +148,21 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(ret);
 
+    // swc_erase_config(); // TEST ONLY or Reset
+
     // xxxxx();
-    // *
+
     // Initialize networking
-    ESP_LOGI("main", "%s: INIT NETWORK **********************", __func__);
+    ESP_LOGI("main", "%s: INIT NETWORK ********************** sz:%d", __func__, sizeof(swc_connection_data_t));
 
-    wm_config_t wm_config ={
-    	.hostname = "monkey",
-		.ap_ssid = "donkey",
-		.ap_password = "donkeypw",
-		.ap_channel = 4,
-		.url = "swc.html",
-		.jsonroot = "swc_"
-    };
+    ESP_ERROR_CHECK(init_simple_wifi_core());
 
-    ESP_ERROR_CHECK(init_simple_wifi_core(&wm_config));
+    swc_connection_data_t wm_data;
+	get_wifi_connection_data(&wm_data);
 
     start_webserver();
 
-    mdns_start_service(wm_config.hostname);
+    mdns_start_service(wm_data.cfg_sys.hostname);
 
     ESP_LOGI("main", "%s: MAIN LOOP **********************", __func__);
 
@@ -176,7 +170,6 @@ void app_main(void)
     while(1) {
     	vTaskDelay( pdMS_TO_TICKS(delay) );
 
-    	t_wifi_connection_data wm_data;
     	get_wifi_connection_data(&wm_data);
 
     	wifi_mode_t wifi_mode=WIFI_MODE_NULL;
@@ -185,19 +178,16 @@ void app_main(void)
 
     	ESP_LOGI(TAG, "%s: status AP:'%s'/%s, STA:'%s'/%s/%s, MODE:%s, free_heap_size=%u, minimum_free_heap_size=%u"
     			, __func__
-				, wm_data.ap_ssid
+				, wm_data.cfg_ap.ap_ssid
 				, wifi_status2text(wm_data.ap_if_status)
-				, wm_data.sta_ssid
+				, wm_data.cfg_sta.sta_ssid
 				, wifi_status2text(wm_data.sta_if_status)
 				, wifi_status2text(wm_data.sta_connect_status)
-//				, swc_mode2text(wm_data.wm_mode)
-//				, wifi_mode2text(wm_data.wifi_mode)
 				, wifi_mode2text(wifi_mode)
 				, esp_get_free_heap_size()
 				, esp_get_minimum_free_heap_size()
     	);
 
     }
-	// */
 }
 
